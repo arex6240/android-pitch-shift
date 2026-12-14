@@ -297,7 +297,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="✓ Analog-style hyperbolic saturation prevents harsh digital clipping."
+                android:text="Soft limiter is bypassed at 1.0x gain."
                 android:textColor="#757575"
                 android:textSize="11sp"
                 android:layout_marginTop="2dp" />
@@ -332,27 +332,24 @@
                 android:id="@+id/rgProfile"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
+                android:orientation="vertical"
                 android:layout_marginTop="6dp">
 
                 <RadioButton
                     android:id="@+id/rbGaming"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Gaming (Ultra-Low Latency)"
+                    android:text="Gaming (low latency)"
                     android:textColor="#E0E0E0"
-                    android:textSize="11sp"
                     android:checked="true" />
 
                 <RadioButton
                     android:id="@+id/rbMusic"
-                    android:layout_width="0dp"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Music (Hi-Fi Anti-Aliased)"
-                    android:textColor="#E0E0E0"
-                    android:textSize="11sp" />
+                    android:text="Music (high quality)"
+                    android:textColor="#E0E0E0" />
+
             </RadioGroup>
         </LinearLayout>
 

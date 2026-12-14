@@ -1,16 +1,17 @@
 # Real Time Pitch Shifter for Android
 
 An Android app that captures device audio and applies real-time pitch shifting
-before playback. The audio engine uses [Oboe](https://github.com/google/oboe)
-for low-latency audio I/O and [SoundTouch](https://codeberg.org/soundtouch/soundtouch)
-for pitch processing.
+before playback. The audio engine uses [Oboe](https://github.com/google/oboe) for audio I/O,
+[SoundTouch](https://codeberg.org/soundtouch/soundtouch) for Gaming mode, and
+[Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch)
+for Music mode.
 
 ## Features
 
 - Real-time pitch shifting in semitones
 - Device audio capture through Android MediaProjection
 - Low-latency native audio processing with Oboe
-- SoundTouch anti-aliasing and time-domain processing
+- Signalsmith Stretch for music and SoundTouch for low-latency gaming
 - Native C++ engine exposed to Kotlin through JNI
 
 ## Requirements
@@ -21,7 +22,8 @@ for pitch processing.
 - A device that supports audio playback capture and MediaProjection
 
 The native build fetches SoundTouch 2.3.3 from Codeberg during the first
-configuration, so an internet connection is required for that step.
+configuration, and fetches pinned versions of Signalsmith Stretch and Signalsmith
+Linear from GitHub. An internet connection is required for the first build.
 
 ## Build and run
 

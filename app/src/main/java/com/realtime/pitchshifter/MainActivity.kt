@@ -85,7 +85,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         prefs = getSharedPreferences(AudioCaptureService.PREFS_NAME, MODE_PRIVATE)
         currentPitch = prefs.getFloat(AudioCaptureService.KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f)
-        currentProfile = prefs.getInt(AudioCaptureService.KEY_PROFILE, 0)
+        currentProfile = if (prefs.getInt(AudioCaptureService.KEY_PROFILE, 0) == 0) 0 else 1
 
         mediaProjectionManager =
             getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -145,7 +145,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val gain = 0.5f + (progress * 0.1f)
                 currentGain = gain
-                tvGainValue.text = String.format("Volume Boost: %.1fx (Soft Limiter Active)", gain)
+                updateGainLabel(gain)
                 if (fromUser) applyGain(gain)
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -190,13 +190,10 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
 
 
         sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
-        tvGainValue.text = String.format("Volume Boost: %.1fx (Soft Limiter Active)", currentGain)
+        updateGainLabel(currentGain)
 
-        if (currentProfile == 1) {
-            findViewById<RadioButton>(R.id.rbMusic).isChecked = true
-        } else {
-            findViewById<RadioButton>(R.id.rbGaming).isChecked = true
-        }
+        val profileButton = if (currentProfile == 1) R.id.rbMusic else R.id.rbGaming
+        findViewById<RadioButton>(profileButton).isChecked = true
 
         switchOverlay.isChecked = FloatingControlService.isRunning
     }
@@ -242,6 +239,11 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             }
             startService(intent)
         }
+    }
+
+    private fun updateGainLabel(gain: Float) {
+        val limiter = if (kotlin.math.abs(gain - 1.0f) < 0.0001f) "Limiter bypassed" else "Soft limiter active"
+        tvGainValue.text = String.format("Volume Boost: %.1fx (%s)", gain, limiter)
     }
 
     private fun applyGain(gain: Float) {
@@ -344,7 +346,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             tvStatus.text = "Status: 🟢 Capturing System Audio"
             tvStatus.setTextColor(Color.parseColor("#66BB6A"))
             tvEngineInfo.text = if (engineRunning) {
-                "Engine: 🟢 Oboe Stream Running (Shared Mode, Soft Limiter ON)"
+                "Engine: 🟢 Oboe Stream Running (Shared Mode)"
             } else {
                 "Engine: 🟡 Starting Oboe Stream..."
             }

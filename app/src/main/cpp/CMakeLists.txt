@@ -54,10 +54,34 @@ if(NOT soundtouch_POPULATED)
     )
 endif()
 
+# Signalsmith Stretch and its FFT dependency are header-only. Populate them
+# without their CMake projects, which require a newer CMake than this app.
+FetchContent_Declare(signalsmith_stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG a670068d9aeb64913331d5cc29337b19a457a7df)
+FetchContent_Declare(signalsmith_linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG de55e6a50ffcf6f8f43f649692d94691c7025151)
+FetchContent_GetProperties(signalsmith_stretch)
+if(NOT signalsmith_stretch_POPULATED)
+    FetchContent_Populate(signalsmith_stretch)
+endif()
+FetchContent_GetProperties(signalsmith_linear)
+if(NOT signalsmith_linear_POPULATED)
+    FetchContent_Populate(signalsmith_linear)
+endif()
+
 # --- Our JNI library ---
 add_library(pitchshifter_engine SHARED
     NativeAudioEngine.cpp
 )
+
+target_include_directories(pitchshifter_engine PRIVATE
+    "${signalsmith_stretch_SOURCE_DIR}"
+    "${signalsmith_linear_SOURCE_DIR}/include"
+)
+# The spectral processor is too slow for real-time audio in an unoptimized debug build.
+target_compile_options(pitchshifter_engine PRIVATE -O2)
 
 target_link_libraries(pitchshifter_engine
     oboe::oboe

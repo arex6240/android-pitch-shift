@@ -87,7 +87,7 @@ class AudioCaptureService : Service() {
     @Volatile
     private var currentGain: Float = 1.5f
     @Volatile
-    private var currentProfile: Int = 0 // 0 = Gaming/Low Latency, 1 = Music Hi-Fi
+    private var currentProfile: Int = 0 // 0 = Gaming (SoundTouch), 1 = Music (Signalsmith)
 
     private var totalCapturedSamples: Long = 0
     private var lastErrorMessage: String? = null
@@ -116,7 +116,7 @@ class AudioCaptureService : Service() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         currentPitch = prefs.getFloat(KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(KEY_GAIN, 1.5f)
-        currentProfile = prefs.getInt(KEY_PROFILE, 0)
+        currentProfile = if (prefs.getInt(KEY_PROFILE, 0) == 0) 0 else 1
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -278,7 +278,9 @@ class AudioCaptureService : Service() {
                     AudioFormat.CHANNEL_IN_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT
                 )
-                val bufferSize = if (minBuf > 0) minBuf * 4 else 8192
+                // Keep more captured audio available during brief scheduling stalls;
+                // reads below remain small so processing still happens frequently.
+                val bufferSize = if (minBuf > 0) minBuf * 16 else 32768
 
                 try {
                     val candidate = AudioRecord.Builder()
@@ -309,6 +311,9 @@ class AudioCaptureService : Service() {
             }
             audioRecord = record
 
+            // Apply the saved profile before opening the stream so its initial
+            // buffering and SoundTouch settings match the selected mode.
+            setNativeProfile(currentProfile)
             val engineStarted = startNativeAudioEngine(chosenSampleRate, CHANNELS)
             if (!engineStarted) {
                 lastErrorMessage = "Native audio output stream failed to start."
@@ -320,7 +325,6 @@ class AudioCaptureService : Service() {
 
             setNativePitch(currentPitch)
             setNativeGain(currentGain)
-            setNativeProfile(currentProfile)
 
             audioRecord?.startRecording()
             isCapturing = true
@@ -334,6 +338,11 @@ class AudioCaptureService : Service() {
             ).let { if (it > 0) it * 4 else 8192 }
 
             captureThread = Thread({
+                try {
+                    Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "Could not raise audio thread priority", e)
+                }
                 val buffer = ShortArray(actualBufferSize / 2)
                 var lastUiUpdate = System.currentTimeMillis()
                 var sumSquares = 0.0

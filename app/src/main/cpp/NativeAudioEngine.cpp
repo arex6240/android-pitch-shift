@@ -3,24 +3,103 @@
 #include <oboe/Oboe.h>
 #include <SoundTouch.h>
 #include <RateTransposer.h>
+#include <signalsmith-stretch.h>
 #include <memory>
 #include <vector>
 #include <mutex>
 #include <cmath>
+#include <atomic>
+#include <algorithm>
+#include <chrono>
 
 #define LOG_TAG "PitchShifterEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 static std::unique_ptr<soundtouch::SoundTouch> sSoundTouch;
+static std::unique_ptr<signalsmith::stretch::SignalsmithStretch<float>> sSignalsmith;
 static std::shared_ptr<oboe::AudioStream> sOutputStream;
 static int sChannels = 2;
 static int sSampleRate = 48000;
 static float sCurrentPitch = 0.0f;  // Default 0 semitones
 static float sCurrentGain = 1.5f;   // Volume boost
-static int sCurrentProfile = 0;     // 0 = Gaming (Low-Latency), 1 = Hi-Fi Music
+static int sCurrentProfile = 0;     // 0 = SoundTouch Gaming, 1 = Signalsmith Music
 static uint64_t sTotalFramesProcessed = 0;
 static std::mutex sEngineMutex;
+
+// Single-producer/single-consumer FIFO: the capture thread produces processed
+// frames and Oboe's real-time callback only copies already prepared samples.
+class OutputQueue : public oboe::AudioStreamDataCallback {
+public:
+    void reset(int sampleRate, int channels, int profile) {
+        mChannels = channels;
+        mCapacity = static_cast<uint64_t>(sampleRate) * 2; // bounded headroom for capture stalls
+        mSamples.assign(mCapacity * channels, 0);
+        mRead.store(0);
+        mWrite.store(0);
+        mUnderruns.store(0);
+        mDroppedFrames.store(0);
+        mPrimed = false;
+        setProfile(sampleRate, profile);
+    }
+
+    void setProfile(int sampleRate, int profile) {
+        // Music processing emits larger batches; retain more safety margin.
+        mPrebuffer.store(static_cast<uint64_t>(sampleRate * (profile != 0 ? 0.40 : 0.05)));
+    }
+
+    void push(const int16_t *input, uint64_t frames) {
+        const uint64_t write = mWrite.load(std::memory_order_relaxed);
+        const uint64_t read = mRead.load(std::memory_order_acquire);
+        const uint64_t count = std::min(frames, mCapacity - (write - read));
+        for (uint64_t i = 0; i < count; ++i) {
+            const uint64_t slot = ((write + i) % mCapacity) * mChannels;
+            for (int c = 0; c < mChannels; ++c) mSamples[slot + c] = input[i * mChannels + c];
+        }
+        mWrite.store(write + count, std::memory_order_release);
+        if (count < frames) mDroppedFrames.fetch_add(frames - count, std::memory_order_relaxed);
+    }
+
+    oboe::DataCallbackResult onAudioReady(oboe::AudioStream *, void *audioData,
+                                          int32_t numFrames) override {
+        auto *output = static_cast<int16_t *>(audioData);
+        const uint64_t read = mRead.load(std::memory_order_relaxed);
+        const uint64_t available = mWrite.load(std::memory_order_acquire) - read;
+        if (!mPrimed && available >= mPrebuffer.load(std::memory_order_relaxed)) mPrimed = true;
+        const uint64_t count = mPrimed ? std::min(available, static_cast<uint64_t>(numFrames)) : 0;
+        for (uint64_t i = 0; i < count; ++i) {
+            const uint64_t slot = ((read + i) % mCapacity) * mChannels;
+            for (int c = 0; c < mChannels; ++c) output[i * mChannels + c] = mSamples[slot + c];
+        }
+        std::fill(output + count * mChannels, output + numFrames * mChannels, 0);
+        mRead.store(read + count, std::memory_order_release);
+        if (mPrimed && count < static_cast<uint64_t>(numFrames)) {
+            mUnderruns.fetch_add(1, std::memory_order_relaxed);
+            mPrimed = false;
+        }
+        return oboe::DataCallbackResult::Continue;
+    }
+
+    uint64_t queuedFrames() const {
+        // Called from the producer thread. Read may advance, but never past the
+        // write position; load read first to avoid an inconsistent snapshot.
+        const auto read = mRead.load(std::memory_order_acquire);
+        const auto write = mWrite.load(std::memory_order_acquire);
+        return write - read;
+    }
+    uint64_t underruns() const { return mUnderruns.load(std::memory_order_relaxed); }
+    uint64_t droppedFrames() const { return mDroppedFrames.load(std::memory_order_relaxed); }
+private:
+    std::vector<int16_t> mSamples;
+    uint64_t mCapacity = 0;
+    int mChannels = 2;
+    std::atomic<uint64_t> mRead{0}, mWrite{0}, mPrebuffer{0};
+    std::atomic<uint64_t> mUnderruns{0}, mDroppedFrames{0};
+    bool mPrimed = false; // callback thread only
+};
+
+static OutputQueue sOutputQueue;
+static std::chrono::steady_clock::time_point sLastDiagnostics;
 
 // Soft saturation curve:
 // Linear below 0.90 threshold to preserve 90% of dynamic range with bit-accurate purity.
@@ -37,46 +116,33 @@ static inline float softSaturate(float x) {
     return x;
 }
 
-static void applyProfileSettingsInternal() {
-    if (!sSoundTouch) return;
-    if (sCurrentProfile == 0) {
-        // Gaming / Ultra-Low Latency Mode
-        sSoundTouch->setSetting(SETTING_USE_AA_FILTER, 0);
-        sSoundTouch->setSetting(SETTING_USE_QUICKSEEK, 1);
-        sSoundTouch->setSetting(SETTING_SEQUENCE_MS, 20);
-        sSoundTouch->setSetting(SETTING_SEEKWINDOW_MS, 10);
-        sSoundTouch->setSetting(SETTING_OVERLAP_MS, 5);
-        LOGI("SoundTouch profile: Gaming (Ultra-Low Latency, 20ms sequence)");
-    } else {
-        // Music / Studio High-Fidelity Mode (Maximizing audio quality without latency constraints)
-        // 128-tap anti-alias filter: Steepest transition band, zero ultrasonic aliasing.
-        // Full-scan quickseek=0: Exhaustive cross-correlation across entire seek window.
-        // 100ms sequence: Preserves complete fundamental bass wavelengths (down to 25Hz) and vocal resonance.
-        // 28ms seek window: Ample room for optimal phase matching and zero-crossing detection.
-        // 20ms overlap: Rich, smooth Hann-window crossfading to eliminate granular roughness.
-        sSoundTouch->setSetting(SETTING_USE_AA_FILTER, 1);
-        sSoundTouch->setSetting(SETTING_AA_FILTER_LENGTH, 128);
-        sSoundTouch->setSetting(SETTING_USE_QUICKSEEK, 0);
-        sSoundTouch->setSetting(SETTING_SEQUENCE_MS, 100);
-        sSoundTouch->setSetting(SETTING_SEEKWINDOW_MS, 28);
-        sSoundTouch->setSetting(SETTING_OVERLAP_MS, 20);
-        LOGI("SoundTouch profile: Music (Studio Master Quality: 100ms sequence, 128-tap AA filter, 20ms overlap)");
-    }
-}
-
 static void reinitSoundTouchInternal() {
-    if (sCurrentProfile == 1) {
-        // Use 8-tap Kaiser-windowed Shannon sinc interpolation for maximum sample reconstruction accuracy
-        soundtouch::TransposerBase::setAlgorithm(soundtouch::TransposerBase::SHANNON);
-    } else {
-        soundtouch::TransposerBase::setAlgorithm(soundtouch::TransposerBase::LINEAR);
-    }
-
+    // Preserve the original low-latency Gaming profile.
+    soundtouch::TransposerBase::setAlgorithm(soundtouch::TransposerBase::LINEAR);
     sSoundTouch = std::make_unique<soundtouch::SoundTouch>();
     sSoundTouch->setSampleRate(static_cast<uint>(sSampleRate));
     sSoundTouch->setChannels(static_cast<uint>(sChannels));
     sSoundTouch->setPitchSemiTones(sCurrentPitch);
-    applyProfileSettingsInternal();
+    sSoundTouch->setSetting(SETTING_USE_AA_FILTER, 0);
+    sSoundTouch->setSetting(SETTING_USE_QUICKSEEK, 1);
+    sSoundTouch->setSetting(SETTING_SEQUENCE_MS, 20);
+    sSoundTouch->setSetting(SETTING_SEEKWINDOW_MS, 10);
+    sSoundTouch->setSetting(SETTING_OVERLAP_MS, 5);
+    LOGI("SoundTouch profile: Gaming (20ms sequence)");
+}
+
+static void reinitProcessorInternal() {
+    sSoundTouch.reset();
+    sSignalsmith.reset();
+    if (sCurrentProfile == 1) {
+        sSignalsmith = std::make_unique<signalsmith::stretch::SignalsmithStretch<float>>();
+        sSignalsmith->presetDefault(sChannels, static_cast<float>(sSampleRate), true);
+        sSignalsmith->setTransposeSemitones(sCurrentPitch);
+        LOGI("Signalsmith Music initialized: input latency=%d, output latency=%d frames",
+             sSignalsmith->inputLatency(), sSignalsmith->outputLatency());
+    } else {
+        reinitSoundTouchInternal();
+    }
 }
 
 extern "C" {
@@ -90,15 +156,19 @@ Java_com_realtime_pitchshifter_AudioCaptureService_startNativeAudioEngine(
     sSampleRate = sampleRate;
     sTotalFramesProcessed = 0;
 
-    // Initialize SoundTouch with algorithm and profile settings
-    reinitSoundTouchInternal();
+    // Initialize the selected processor with its profile settings
+    reinitProcessorInternal();
 
-    LOGI("SoundTouch initialized: rate=%d, ch=%d, pitch=%.1f st, profile=%d",
+    LOGI("Audio processor initialized: rate=%d, ch=%d, pitch=%.1f st, profile=%d",
          sampleRate, channels, sCurrentPitch, sCurrentProfile);
+
+    sOutputQueue.reset(sampleRate, channels, sCurrentProfile);
+    sLastDiagnostics = std::chrono::steady_clock::now();
 
     // Initialize Oboe output stream in Shared mode with Media usage
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
+           ->setDataCallback(&sOutputQueue)
            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
            ->setSharingMode(oboe::SharingMode::Shared)
            ->setFormat(oboe::AudioFormat::I16)
@@ -140,10 +210,9 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativePitch(
         JNIEnv *env, jobject /* this */, jfloat semitones) {
     std::lock_guard<std::mutex> lock(sEngineMutex);
     sCurrentPitch = semitones;
-    if (sSoundTouch) {
-        sSoundTouch->setPitchSemiTones(semitones);
-        LOGI("Native pitch updated to %.1f semitones", semitones);
-    }
+    if (sSoundTouch) sSoundTouch->setPitchSemiTones(semitones);
+    if (sSignalsmith) sSignalsmith->setTransposeSemitones(semitones);
+    LOGI("Native pitch updated to %.1f semitones", semitones);
 }
 
 JNIEXPORT void JNICALL
@@ -159,9 +228,8 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(
         JNIEnv *env, jobject /* this */, jint profileId) {
     std::lock_guard<std::mutex> lock(sEngineMutex);
     sCurrentProfile = profileId;
-    if (sSoundTouch) {
-        reinitSoundTouchInternal();
-    }
+    sOutputQueue.setProfile(sSampleRate, profileId);
+    if (sSoundTouch || sSignalsmith) reinitProcessorInternal();
 }
 
 JNIEXPORT jlong JNICALL
@@ -184,7 +252,7 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
 
     std::lock_guard<std::mutex> lock(sEngineMutex);
 
-    if (!sSoundTouch || !sOutputStream) {
+    if ((!sSoundTouch && !sSignalsmith) || !sOutputStream) {
         return;
     }
 
@@ -195,48 +263,60 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
     int numSamples = size;
     int numFrames = numSamples / sChannels;
 
-    // Convert int16 to float for SoundTouch
-    std::vector<float> floatInput(numSamples);
-    for (int i = 0; i < numSamples; i++) {
-        floatInput[i] = static_cast<float>(inputSamples[i]) / 32768.0f;
+    std::vector<int16_t> outputInt16(static_cast<size_t>(numSamples) * 2);
+    auto enqueueOutput = [&](const float *samples, int frames) {
+        sTotalFramesProcessed += frames;
+        const int count = frames * sChannels;
+        for (int i = 0; i < count; ++i) {
+            const float amplified = samples[i] * sCurrentGain;
+            const float processed = std::abs(sCurrentGain - 1.0f) < 0.0001f
+                    ? amplified : softSaturate(amplified);
+            outputInt16[i] = static_cast<int16_t>(std::clamp(processed, -1.0f, 1.0f) * 32767.0f);
+        }
+        sOutputQueue.push(outputInt16.data(), frames);
+    };
+
+    if (sSignalsmith) {
+        // Signalsmith expects one float buffer per channel. Equal input/output
+        // frame counts preserve the live stream's playback speed.
+        std::vector<std::vector<float>> input(sChannels, std::vector<float>(numFrames));
+        std::vector<std::vector<float>> output(sChannels, std::vector<float>(numFrames));
+        std::vector<float *> inChannels(sChannels), outChannels(sChannels);
+        for (int c = 0; c < sChannels; ++c) {
+            inChannels[c] = input[c].data();
+            outChannels[c] = output[c].data();
+            for (int f = 0; f < numFrames; ++f)
+                input[c][f] = static_cast<float>(inputSamples[f * sChannels + c]) / 32768.0f;
+        }
+        sSignalsmith->process(inChannels.data(), numFrames, outChannels.data(), numFrames);
+        std::vector<float> interleaved(numSamples);
+        for (int f = 0; f < numFrames; ++f)
+            for (int c = 0; c < sChannels; ++c) interleaved[f * sChannels + c] = output[c][f];
+        enqueueOutput(interleaved.data(), numFrames);
+    } else {
+        std::vector<float> floatInput(numSamples);
+        for (int i = 0; i < numSamples; ++i)
+            floatInput[i] = static_cast<float>(inputSamples[i]) / 32768.0f;
+        sSoundTouch->putSamples(floatInput.data(), static_cast<uint>(numFrames));
+        std::vector<float> floatOutput(static_cast<size_t>(numSamples) * 2);
+        uint receivedFrames;
+        do {
+            receivedFrames = sSoundTouch->receiveSamples(floatOutput.data(), static_cast<uint>(numSamples));
+            if (receivedFrames > 0) enqueueOutput(floatOutput.data(), static_cast<int>(receivedFrames));
+        } while (receivedFrames > 0);
     }
 
-    // Feed into SoundTouch
-    sSoundTouch->putSamples(floatInput.data(), static_cast<uint>(numFrames));
-
-    // Drain processed samples from SoundTouch until buffer is empty
-    std::vector<float> floatOutput(numSamples * 2);
-    std::vector<int16_t> outputInt16(numSamples * 2);
-
-    uint receivedFrames = 0;
-    do {
-        receivedFrames = sSoundTouch->receiveSamples(
-                floatOutput.data(),
-                static_cast<uint>(numSamples));
-
-        if (receivedFrames > 0) {
-            sTotalFramesProcessed += receivedFrames;
-            int totalOutputSamples = static_cast<int>(receivedFrames) * sChannels;
-
-            for (int i = 0; i < totalOutputSamples; i++) {
-                // Apply gain and musical soft-saturation limiter to eliminate harsh distortion
-                float amplified = floatOutput[i] * sCurrentGain;
-                float limited = softSaturate(amplified);
-                outputInt16[i] = static_cast<int16_t>(limited * 32767.0f);
-            }
-
-            // Write to Oboe output stream
-            auto writeResult = sOutputStream->write(
-                    outputInt16.data(),
-                    static_cast<int32_t>(receivedFrames),
-                    100000000LL); // 100ms timeout
-            if (!writeResult) {
-                LOGE("Oboe write error: %s", oboe::convertToText(writeResult.error()));
-            }
-        }
-    } while (receivedFrames > 0);
-
     env->ReleaseShortArrayElements(buffer, inputSamples, JNI_ABORT);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - sLastDiagnostics >= std::chrono::seconds(10)) {
+        auto xruns = sOutputStream->getXRunCount();
+        LOGI("Audio queue: underruns=%llu droppedFrames=%llu queuedMs=%llu outputXruns=%d",
+             static_cast<unsigned long long>(sOutputQueue.underruns()),
+             static_cast<unsigned long long>(sOutputQueue.droppedFrames()),
+             static_cast<unsigned long long>(sOutputQueue.queuedFrames() * 1000 / sSampleRate),
+             xruns ? xruns.value() : -1);
+        sLastDiagnostics = now;
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -244,7 +324,9 @@ Java_com_realtime_pitchshifter_AudioCaptureService_stopNativeAudioEngine(
         JNIEnv *env, jobject /* this */) {
 
     std::lock_guard<std::mutex> lock(sEngineMutex);
-    LOGI("Stopping native audio engine...");
+    LOGI("Stopping native audio engine: underruns=%llu droppedFrames=%llu",
+         static_cast<unsigned long long>(sOutputQueue.underruns()),
+         static_cast<unsigned long long>(sOutputQueue.droppedFrames()));
 
     if (sOutputStream) {
         sOutputStream->requestStop();
@@ -257,6 +339,7 @@ Java_com_realtime_pitchshifter_AudioCaptureService_stopNativeAudioEngine(
         sSoundTouch.reset();
     }
 
+    sSignalsmith.reset();
     LOGI("Native audio engine stopped.");
 }
 
