@@ -253,6 +253,13 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverb(
 }
 
 JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverbAdvanced(
+        JNIEnv *, jobject, jfloat predelay, jfloat decay, jfloat width) {
+    std::lock_guard<std::mutex> lock(sEngineMutex);
+    sReverb.setAdvanced(predelay, decay, width);
+}
+
+JNIEXPORT void JNICALL
 Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(
         JNIEnv *env, jobject /* this */, jint profileId) {
     std::lock_guard<std::mutex> lock(sEngineMutex);

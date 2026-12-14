@@ -298,6 +298,61 @@
                 android:max="100"
                 android:progress="100"
                 android:contentDescription="Reverb high cut" />
+
+            <Button
+                android:id="@+id/btnReverbMore"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="More reverb settings ▾" />
+            <LinearLayout
+                android:id="@+id/reverbAdvanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switchAdvDelay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Pre-delay: Off"
+                    android:textColor="#E0E0E0" />
+                <SeekBar
+                    android:id="@+id/sbAdvDelay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="200"
+                    android:progress="30"
+                    android:contentDescription="Pre-delay" />
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switchAdvDecay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Decay: Off"
+                    android:textColor="#E0E0E0" />
+                <SeekBar
+                    android:id="@+id/sbAdvDecay"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="57"
+                    android:progress="15"
+                    android:contentDescription="Decay" />
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/switchAdvWidth"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Stereo width: Off"
+                    android:textColor="#E0E0E0" />
+                <SeekBar
+                    android:id="@+id/sbAdvWidth"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="200"
+                    android:progress="100"
+                    android:contentDescription="Stereo width" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Volume Boost & Soft Limiter Card -->

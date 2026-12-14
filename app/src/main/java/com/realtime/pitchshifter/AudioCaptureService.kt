@@ -103,6 +103,7 @@ class AudioCaptureService : Service() {
     private external fun setNativeGain(gain: Float)
     private external fun setNativeProfile(profileId: Int)
     private external fun setNativeReverb(enabled: Boolean, mix: Float, lowCut: Float, highCut: Float)
+    private external fun setNativeReverbAdvanced(predelay: Float, decay: Float, width: Float)
     private external fun isNativeEngineRunning(): Boolean
     private external fun processAudioBuffer(buffer: ShortArray, size: Int)
     private external fun stopNativeAudioEngine()
@@ -262,6 +263,10 @@ class AudioCaptureService : Service() {
         setNativeReverb(reverbEnabled, reverbMix, reverbLowCut, reverbHighCut)
     }
 
+    fun setReverbAdvanced(predelay: Float, decay: Float, width: Float) {
+        setNativeReverbAdvanced(predelay, decay, width)
+    }
+
     private fun savePref(key: String, value: Any) {
         val editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
         when (value) {
@@ -343,6 +348,12 @@ class AudioCaptureService : Service() {
             setNativePitch(currentPitch)
             setNativeGain(currentGain)
             setNativeReverb(reverbEnabled, reverbMix, reverbLowCut, reverbHighCut)
+            val reverbPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            setNativeReverbAdvanced(
+                if (reverbPrefs.getBoolean("adv_delay_on", false)) reverbPrefs.getInt("adv_delay", 30).toFloat() else -1f,
+                if (reverbPrefs.getBoolean("adv_decay_on", false)) reverbPrefs.getInt("adv_decay", 18) / 10f else -1f,
+                if (reverbPrefs.getBoolean("adv_width_on", false)) reverbPrefs.getInt("adv_width", 100) / 100f else -1f
+            )
 
             audioRecord?.startRecording()
             isCapturing = true

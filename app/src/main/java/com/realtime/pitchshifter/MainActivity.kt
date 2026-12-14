@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.RadioButton
@@ -184,6 +185,8 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         sbLowCut.setOnSeekBarChangeListener(cutListener(true))
         sbHighCut.setOnSeekBarChangeListener(cutListener(false))
 
+        setupAdvancedReverb()
+
         // Volume Boost Slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -299,8 +302,76 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         else -> "${hz.toInt()} Hz"
     }
 
+    private fun setupAdvancedReverb() {
+        val panel = findViewById<View>(R.id.reverbAdvanced)
+        val more = findViewById<Button>(R.id.btnReverbMore)
+        more.setOnClickListener {
+            val expanded = panel.visibility != View.VISIBLE
+            panel.visibility = if (expanded) View.VISIBLE else View.GONE
+            more.text = if (expanded) "Less reverb settings ▴" else "More reverb settings ▾"
+        }
+        val switches = intArrayOf(R.id.switchAdvDelay, R.id.switchAdvDecay, R.id.switchAdvWidth)
+        val sliders = intArrayOf(R.id.sbAdvDelay, R.id.sbAdvDecay, R.id.sbAdvWidth)
+        val names = arrayOf("delay", "decay", "width")
+        val defaults = intArrayOf(30, 18, 100)
+        for (i in names.indices) {
+            val toggle = findViewById<SwitchCompat>(switches[i])
+            val slider = findViewById<SeekBar>(sliders[i])
+            val name = names[i]
+            val stored = prefs.getInt("adv_$name", defaults[i])
+            slider.progress = if (i == 1) (stored - 3).coerceIn(0, 57) else stored.coerceIn(0, 200)
+            toggle.isChecked = prefs.getBoolean("adv_${name}_on", false)
+            fun refresh() {
+                val value = if (i == 1) slider.progress + 3 else slider.progress
+                val detail = when (i) {
+                    0 -> "$value ms"
+                    1 -> String.format("%.1f s", value / 10f)
+                    else -> "$value%"
+                }
+                val label = arrayOf("Pre-delay", "Decay", "Stereo width")[i]
+                toggle.text = "$label: ${if (toggle.isChecked) detail else "Off"}"
+                toggle.isEnabled = reverbEnabled
+                slider.isEnabled = reverbEnabled && toggle.isChecked
+                slider.alpha = if (slider.isEnabled) 1f else 0.5f
+            }
+            fun persist() {
+                val value = if (i == 1) slider.progress + 3 else slider.progress
+                prefs.edit().putBoolean("adv_${name}_on", toggle.isChecked)
+                    .putInt("adv_$name", value).apply()
+                applyAdvancedReverb()
+            }
+            toggle.setOnCheckedChangeListener { _, _ -> refresh(); persist() }
+            slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    refresh()
+                    if (fromUser) persist()
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+            refresh()
+        }
+    }
+
+    private fun applyAdvancedReverb() {
+        fun value(name: String, default: Int, divisor: Float): Float =
+            if (prefs.getBoolean("adv_${name}_on", false)) prefs.getInt("adv_$name", default) / divisor else -1f
+        AudioCaptureService.currentInstance?.setReverbAdvanced(
+            value("delay", 30, 1f), value("decay", 18, 10f), value("width", 100, 100f))
+    }
+
     private fun updateReverbControls() {
         tvReverbMix.text = "Reverb mix: ${(reverbMix * 100).toInt()}%"
+        for ((toggleId, sliderId) in listOf(
+            R.id.switchAdvDelay to R.id.sbAdvDelay,
+            R.id.switchAdvDecay to R.id.sbAdvDecay,
+            R.id.switchAdvWidth to R.id.sbAdvWidth)) {
+            val toggle = findViewById<SwitchCompat>(toggleId)
+            val slider = findViewById<SeekBar>(sliderId)
+            toggle.isEnabled = reverbEnabled
+            slider.isEnabled = reverbEnabled && toggle.isChecked
+            slider.alpha = if (slider.isEnabled) 1f else 0.5f
+        }
         tvLowCut.text = "Low cut: ${formatCut(lowCutHz())}"
         tvHighCut.text = "High cut: ${formatCut(highCutHz())}"
         sbLowCut.isEnabled = reverbEnabled
