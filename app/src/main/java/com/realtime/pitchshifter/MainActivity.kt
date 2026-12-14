@@ -32,7 +32,6 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private lateinit var tvStatus: TextView
     private lateinit var tvEngineInfo: TextView
     private lateinit var pbAudioLevel: ProgressBar
-    private lateinit var tvStats: TextView
 
     private lateinit var tvPitchValue: TextView
     private lateinit var sbPitch: SeekBar
@@ -102,7 +101,6 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         tvStatus = findViewById(R.id.tvStatus)
         tvEngineInfo = findViewById(R.id.tvEngineInfo)
         pbAudioLevel = findViewById(R.id.pbAudioLevel)
-        tvStats = findViewById(R.id.tvStats)
 
         tvPitchValue = findViewById(R.id.tvPitchValue)
         sbPitch = findViewById(R.id.sbPitch)
@@ -132,13 +130,10 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // Requested Presets: -6, -1, 0, +1, +3, +12
-        findViewById<Button>(R.id.btnP_minus6).setOnClickListener { setPitchProgress(-6) }
+        // Quick pitch presets
         findViewById<Button>(R.id.btnP_minus1).setOnClickListener { setPitchProgress(-1) }
         findViewById<Button>(R.id.btnP_0).setOnClickListener { setPitchProgress(0) }
         findViewById<Button>(R.id.btnP_plus1).setOnClickListener { setPitchProgress(1) }
-        findViewById<Button>(R.id.btnP_plus3).setOnClickListener { setPitchProgress(3) }
-        findViewById<Button>(R.id.btnP_plus12).setOnClickListener { setPitchProgress(12) }
 
         // Volume Boost Slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -318,7 +313,6 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             tvStatus.setTextColor(Color.parseColor("#9E9E9E"))
             tvEngineInfo.text = "Engine: Offline"
             pbAudioLevel.progress = 0
-            tvStats.text = "Captured: 0 samples | Processed: 0 frames"
         }
     }
 
@@ -326,8 +320,6 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         isCapturing: Boolean,
         engineRunning: Boolean,
         signalPercent: Int,
-        totalSamples: Long,
-        processedFrames: Long,
         errorMessage: String?
     ) {
         btnStart.isEnabled = !isCapturing
@@ -351,10 +343,6 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
                 "Engine: 🟡 Starting Oboe Stream..."
             }
             pbAudioLevel.progress = signalPercent
-            tvStats.text = String.format(
-                "Captured: %,d samples | Processed: %,d frames (Level: %d%%)",
-                totalSamples, processedFrames, signalPercent
-            )
         } else {
             updateUiState(isCapturing = false)
         }

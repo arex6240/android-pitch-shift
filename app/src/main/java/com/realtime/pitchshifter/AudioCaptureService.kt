@@ -30,8 +30,6 @@ class AudioCaptureService : Service() {
             isCapturing: Boolean,
             engineRunning: Boolean,
             signalPercent: Int,
-            totalSamples: Long,
-            processedFrames: Long,
             errorMessage: String?
         )
     }
@@ -89,7 +87,6 @@ class AudioCaptureService : Service() {
     @Volatile
     private var currentProfile: Int = 0 // 0 = Gaming (SoundTouch), 1 = Music (Signalsmith)
 
-    private var totalCapturedSamples: Long = 0
     private var lastErrorMessage: String? = null
 
     // JNI methods
@@ -97,7 +94,6 @@ class AudioCaptureService : Service() {
     private external fun setNativePitch(semitones: Float)
     private external fun setNativeGain(gain: Float)
     private external fun setNativeProfile(profileId: Int)
-    private external fun getNativeProcessedFrames(): Long
     private external fun isNativeEngineRunning(): Boolean
     private external fun processAudioBuffer(buffer: ShortArray, size: Int)
     private external fun stopNativeAudioEngine()
@@ -328,7 +324,6 @@ class AudioCaptureService : Service() {
 
             audioRecord?.startRecording()
             isCapturing = true
-            totalCapturedSamples = 0
             lastErrorMessage = null
 
             val actualBufferSize = AudioRecord.getMinBufferSize(
@@ -349,9 +344,13 @@ class AudioCaptureService : Service() {
                 var sampleCountInInterval = 0
 
                 while (isCapturing) {
-                    val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
+                    // Smaller reads feed the low-latency processor more often.
+                    // Music retains its existing larger read size.
+                    val requestedSamples = if (currentProfile == 0) {
+                        minOf(buffer.size, (chosenSampleRate / 100) * CHANNELS)
+                    } else buffer.size
+                    val read = audioRecord?.read(buffer, 0, requestedSamples) ?: 0
                     if (read > 0) {
-                        totalCapturedSamples += read
                         processAudioBuffer(buffer, read)
 
                         for (i in 0 until read) {
@@ -399,8 +398,6 @@ class AudioCaptureService : Service() {
                 isCapturing = isCapturing,
                 engineRunning = if (isCapturing) isNativeEngineRunning() else false,
                 signalPercent = signalPercent,
-                totalSamples = totalCapturedSamples,
-                processedFrames = if (isCapturing) getNativeProcessedFrames() else 0,
                 errorMessage = lastErrorMessage
             )
         }

@@ -24,7 +24,9 @@ static int sSampleRate = 48000;
 static float sCurrentPitch = 0.0f;  // Default 0 semitones
 static float sCurrentGain = 1.5f;   // Volume boost
 static int sCurrentProfile = 0;     // 0 = SoundTouch Gaming, 1 = Signalsmith Music
-static uint64_t sTotalFramesProcessed = 0;
+// Gaming can briefly play processed audio 1% faster to shed excess backlog.
+// SoundTouch tempo adjustment keeps the requested pitch unchanged.
+static bool sGamingCatchUp = false;
 static std::mutex sEngineMutex;
 
 // Single-producer/single-consumer FIFO: the capture thread produces processed
@@ -39,13 +41,15 @@ public:
         mWrite.store(0);
         mUnderruns.store(0);
         mDroppedFrames.store(0);
+        mMinAvailable.store(UINT64_MAX);
+        mMaxAvailable.store(0);
         mPrimed = false;
         setProfile(sampleRate, profile);
     }
 
     void setProfile(int sampleRate, int profile) {
         // Music processing emits larger batches; retain more safety margin.
-        mPrebuffer.store(static_cast<uint64_t>(sampleRate * (profile != 0 ? 0.40 : 0.05)));
+        mPrebuffer.store(static_cast<uint64_t>(sampleRate * (profile != 0 ? 0.40 : 0.08)));
     }
 
     void push(const int16_t *input, uint64_t frames) {
@@ -65,6 +69,11 @@ public:
         auto *output = static_cast<int16_t *>(audioData);
         const uint64_t read = mRead.load(std::memory_order_relaxed);
         const uint64_t available = mWrite.load(std::memory_order_acquire) - read;
+        // Only the callback writes extrema; the worker periodically resets them.
+        auto minValue = mMinAvailable.load(std::memory_order_relaxed);
+        while (available < minValue && !mMinAvailable.compare_exchange_weak(minValue, available, std::memory_order_relaxed)) {}
+        auto maxValue = mMaxAvailable.load(std::memory_order_relaxed);
+        while (available > maxValue && !mMaxAvailable.compare_exchange_weak(maxValue, available, std::memory_order_relaxed)) {}
         if (!mPrimed && available >= mPrebuffer.load(std::memory_order_relaxed)) mPrimed = true;
         const uint64_t count = mPrimed ? std::min(available, static_cast<uint64_t>(numFrames)) : 0;
         for (uint64_t i = 0; i < count; ++i) {
@@ -87,6 +96,11 @@ public:
         const auto write = mWrite.load(std::memory_order_acquire);
         return write - read;
     }
+    uint64_t takeMinAvailable() {
+        const auto result = mMinAvailable.exchange(UINT64_MAX, std::memory_order_relaxed);
+        return result == UINT64_MAX ? 0 : result;
+    }
+    uint64_t takeMaxAvailable() { return mMaxAvailable.exchange(0, std::memory_order_relaxed); }
     uint64_t underruns() const { return mUnderruns.load(std::memory_order_relaxed); }
     uint64_t droppedFrames() const { return mDroppedFrames.load(std::memory_order_relaxed); }
 private:
@@ -95,6 +109,7 @@ private:
     int mChannels = 2;
     std::atomic<uint64_t> mRead{0}, mWrite{0}, mPrebuffer{0};
     std::atomic<uint64_t> mUnderruns{0}, mDroppedFrames{0};
+    std::atomic<uint64_t> mMinAvailable{UINT64_MAX}, mMaxAvailable{0};
     bool mPrimed = false; // callback thread only
 };
 
@@ -136,6 +151,7 @@ static void reinitSoundTouchInternal() {
 static void reinitProcessorInternal() {
     sSoundTouch.reset();
     sSignalsmith.reset();
+    sGamingCatchUp = false;
     if (sCurrentProfile == 1) {
         sSignalsmith = std::make_unique<signalsmith::stretch::SignalsmithStretch<float>>();
         sSignalsmith->presetDefault(sChannels, static_cast<float>(sSampleRate), true);
@@ -156,7 +172,6 @@ Java_com_realtime_pitchshifter_AudioCaptureService_startNativeAudioEngine(
     std::lock_guard<std::mutex> lock(sEngineMutex);
     sChannels = channels;
     sSampleRate = sampleRate;
-    sTotalFramesProcessed = 0;
 
     // Initialize the selected processor with its profile settings
     reinitProcessorInternal();
@@ -234,13 +249,6 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(
     if (sSoundTouch || sSignalsmith) reinitProcessorInternal();
 }
 
-JNIEXPORT jlong JNICALL
-Java_com_realtime_pitchshifter_AudioCaptureService_getNativeProcessedFrames(
-        JNIEnv *env, jobject /* this */) {
-    std::lock_guard<std::mutex> lock(sEngineMutex);
-    return static_cast<jlong>(sTotalFramesProcessed);
-}
-
 JNIEXPORT jboolean JNICALL
 Java_com_realtime_pitchshifter_AudioCaptureService_isNativeEngineRunning(
         JNIEnv *env, jobject /* this */) {
@@ -267,7 +275,6 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
 
     std::vector<int16_t> outputInt16(static_cast<size_t>(numSamples) * 2);
     auto enqueueOutput = [&](const float *samples, int frames) {
-        sTotalFramesProcessed += frames;
         const int count = frames * sChannels;
         for (int i = 0; i < count; ++i) {
             const float amplified = samples[i] * sCurrentGain;
@@ -306,17 +313,32 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
             receivedFrames = sSoundTouch->receiveSamples(floatOutput.data(), static_cast<uint>(numSamples));
             if (receivedFrames > 0) enqueueOutput(floatOutput.data(), static_cast<int>(receivedFrames));
         } while (receivedFrames > 0);
+
+        // Assess the queue after feeding it, including the latest output burst.
+        // Hysteresis limits toggling and the small tempo change preserves pitch.
+        const uint64_t queued = sOutputQueue.queuedFrames();
+        const uint64_t highWater = static_cast<uint64_t>(sSampleRate) * 120 / 1000;
+        const uint64_t lowWater = static_cast<uint64_t>(sSampleRate) * 90 / 1000;
+        if (!sGamingCatchUp && queued > highWater) {
+            sSoundTouch->setTempo(1.01f);
+            sGamingCatchUp = true;
+        } else if (sGamingCatchUp && queued < lowWater) {
+            sSoundTouch->setTempo(1.0f);
+            sGamingCatchUp = false;
+        }
     }
 
     env->ReleaseShortArrayElements(buffer, inputSamples, JNI_ABORT);
     const auto now = std::chrono::steady_clock::now();
     if (now - sLastDiagnostics >= std::chrono::seconds(10)) {
         auto xruns = sOutputStream->getXRunCount();
-        LOGI("Audio queue: underruns=%llu droppedFrames=%llu queuedMs=%llu outputXruns=%d",
+        LOGI("Audio queue: underruns=%llu droppedFrames=%llu queuedMs=%llu minMs=%llu maxMs=%llu outputXruns=%d catchUp=%d",
              static_cast<unsigned long long>(sOutputQueue.underruns()),
              static_cast<unsigned long long>(sOutputQueue.droppedFrames()),
              static_cast<unsigned long long>(sOutputQueue.queuedFrames() * 1000 / sSampleRate),
-             xruns ? xruns.value() : -1);
+             static_cast<unsigned long long>(sOutputQueue.takeMinAvailable() * 1000 / sSampleRate),
+             static_cast<unsigned long long>(sOutputQueue.takeMaxAvailable() * 1000 / sSampleRate),
+             xruns ? xruns.value() : -1, sGamingCatchUp ? 1 : 0);
         sLastDiagnostics = now;
     }
 }
