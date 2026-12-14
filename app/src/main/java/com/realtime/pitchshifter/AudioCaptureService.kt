@@ -54,6 +54,8 @@ class AudioCaptureService : Service() {
         const val KEY_PITCH = "saved_pitch"
         const val KEY_GAIN = "saved_gain"
         const val KEY_PROFILE = "saved_profile"
+        const val KEY_REVERB_ENABLED = "reverb_enabled"
+        const val KEY_REVERB_MIX = "reverb_mix"
 
         private const val TAG = "AudioCaptureService"
         private const val CHANNEL_ID = "pitch_shifter_channel"
@@ -87,6 +89,8 @@ class AudioCaptureService : Service() {
     @Volatile
     private var currentProfile: Int = 0 // 0 = Gaming (SoundTouch), 1 = Music (Signalsmith)
 
+    private var reverbEnabled = false
+    private var reverbMix = 0.3f
     private var lastErrorMessage: String? = null
 
     // JNI methods
@@ -94,6 +98,7 @@ class AudioCaptureService : Service() {
     private external fun setNativePitch(semitones: Float)
     private external fun setNativeGain(gain: Float)
     private external fun setNativeProfile(profileId: Int)
+    private external fun setNativeReverb(enabled: Boolean, mix: Float)
     private external fun isNativeEngineRunning(): Boolean
     private external fun processAudioBuffer(buffer: ShortArray, size: Int)
     private external fun stopNativeAudioEngine()
@@ -113,6 +118,8 @@ class AudioCaptureService : Service() {
         currentPitch = prefs.getFloat(KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(KEY_GAIN, 1.5f)
         currentProfile = if (prefs.getInt(KEY_PROFILE, 0) == 0) 0 else 1
+        reverbEnabled = prefs.getBoolean(KEY_REVERB_ENABLED, false)
+        reverbMix = prefs.getFloat(KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -241,6 +248,12 @@ class AudioCaptureService : Service() {
         Log.i(TAG, "Profile updated to $profile")
     }
 
+    fun setReverb(enabled: Boolean, mix: Float) {
+        reverbEnabled = enabled
+        reverbMix = mix.coerceIn(0f, 1f)
+        setNativeReverb(reverbEnabled, reverbMix)
+    }
+
     private fun savePref(key: String, value: Any) {
         val editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
         when (value) {
@@ -321,6 +334,7 @@ class AudioCaptureService : Service() {
 
             setNativePitch(currentPitch)
             setNativeGain(currentGain)
+            setNativeReverb(reverbEnabled, reverbMix)
 
             audioRecord?.startRecording()
             isCapturing = true

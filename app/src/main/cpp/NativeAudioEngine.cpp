@@ -4,6 +4,7 @@
 #include <SoundTouch.h>
 #include <RateTransposer.h>
 #include <signalsmith-stretch.h>
+#include "StereoReverb.h"
 #include <memory>
 #include <vector>
 #include <mutex>
@@ -19,6 +20,7 @@
 static std::unique_ptr<soundtouch::SoundTouch> sSoundTouch;
 static std::unique_ptr<signalsmith::stretch::SignalsmithStretch<float>> sSignalsmith;
 static std::shared_ptr<oboe::AudioStream> sOutputStream;
+static StereoReverb sReverb;
 static int sChannels = 2;
 static int sSampleRate = 48000;
 static float sCurrentPitch = 0.0f;  // Default 0 semitones
@@ -172,6 +174,7 @@ Java_com_realtime_pitchshifter_AudioCaptureService_startNativeAudioEngine(
     std::lock_guard<std::mutex> lock(sEngineMutex);
     sChannels = channels;
     sSampleRate = sampleRate;
+    sReverb.configure(sampleRate);
 
     // Initialize the selected processor with its profile settings
     reinitProcessorInternal();
@@ -241,6 +244,14 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativeGain(
 }
 
 JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverb(
+        JNIEnv *, jobject, jboolean enabled, jfloat mix) {
+    std::lock_guard<std::mutex> lock(sEngineMutex);
+    sReverb.setMix(mix);
+    sReverb.setEnabled(enabled == JNI_TRUE, sSampleRate);
+}
+
+JNIEXPORT void JNICALL
 Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(
         JNIEnv *env, jobject /* this */, jint profileId) {
     std::lock_guard<std::mutex> lock(sEngineMutex);
@@ -276,11 +287,17 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
     std::vector<int16_t> outputInt16(static_cast<size_t>(numSamples) * 2);
     auto enqueueOutput = [&](const float *samples, int frames) {
         const int count = frames * sChannels;
-        for (int i = 0; i < count; ++i) {
-            const float amplified = samples[i] * sCurrentGain;
-            const float processed = std::abs(sCurrentGain - 1.0f) < 0.0001f
-                    ? amplified : softSaturate(amplified);
-            outputInt16[i] = static_cast<int16_t>(std::clamp(processed, -1.0f, 1.0f) * 32767.0f);
+        for (int i = 0; i < count; i += sChannels) {
+            float left = samples[i];
+            float right = sChannels > 1 ? samples[i + 1] : left;
+            sReverb.process(left, right);
+            for (int c = 0; c < sChannels; ++c) {
+                const float sample = c == 0 ? left : right;
+                const float amplified = sample * sCurrentGain;
+                const float processed = std::abs(sCurrentGain - 1.0f) < 0.0001f
+                        ? amplified : softSaturate(amplified);
+                outputInt16[i + c] = static_cast<int16_t>(std::clamp(processed, -1.0f, 1.0f) * 32767.0f);
+            }
         }
         sOutputQueue.push(outputInt16.data(), frames);
     };

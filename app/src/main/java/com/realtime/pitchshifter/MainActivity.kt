@@ -38,12 +38,17 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private lateinit var tvGainValue: TextView
     private lateinit var sbGain: SeekBar
     private lateinit var rgProfile: RadioGroup
+    private lateinit var switchReverb: SwitchCompat
+    private lateinit var sbReverb: SeekBar
+    private lateinit var tvReverbMix: TextView
 
     private lateinit var prefs: SharedPreferences
 
     private var currentPitch = 0.0f
     private var currentGain = 1.5f
     private var currentProfile = 0
+    private var reverbEnabled = false
+    private var reverbMix = 0.3f
 
     private val overlayPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -85,6 +90,8 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         currentPitch = prefs.getFloat(AudioCaptureService.KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f)
         currentProfile = if (prefs.getInt(AudioCaptureService.KEY_PROFILE, 0) == 0) 0 else 1
+        reverbEnabled = prefs.getBoolean(AudioCaptureService.KEY_REVERB_ENABLED, false)
+        reverbMix = prefs.getFloat(AudioCaptureService.KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
 
         mediaProjectionManager =
             getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -107,6 +114,9 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         tvGainValue = findViewById(R.id.tvGainValue)
         sbGain = findViewById(R.id.sbGain)
         rgProfile = findViewById(R.id.rgProfile)
+        switchReverb = findViewById(R.id.switchReverb)
+        sbReverb = findViewById(R.id.sbReverb)
+        tvReverbMix = findViewById(R.id.tvReverbMix)
     }
 
     private fun setupListeners() {
@@ -134,6 +144,21 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         findViewById<Button>(R.id.btnP_minus1).setOnClickListener { setPitchProgress(-1) }
         findViewById<Button>(R.id.btnP_0).setOnClickListener { setPitchProgress(0) }
         findViewById<Button>(R.id.btnP_plus1).setOnClickListener { setPitchProgress(1) }
+
+        switchReverb.setOnCheckedChangeListener { _, enabled ->
+            reverbEnabled = enabled
+            updateReverbControls()
+            saveReverb()
+        }
+        sbReverb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                reverbMix = progress / 100f
+                updateReverbControls()
+                if (fromUser) saveReverb()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
 
         // Volume Boost Slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -183,6 +208,10 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         sbPitch.progress = (currentPitch + 12).toInt().coerceIn(0, 24)
         updatePitchLabel(currentPitch)
 
+
+        sbReverb.progress = (reverbMix * 100).toInt()
+        switchReverb.isChecked = reverbEnabled
+        updateReverbControls()
 
         sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
         updateGainLabel(currentGain)
@@ -234,6 +263,18 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             }
             startService(intent)
         }
+    }
+
+    private fun updateReverbControls() {
+        tvReverbMix.text = "Reverb mix: ${(reverbMix * 100).toInt()}%"
+        sbReverb.isEnabled = reverbEnabled
+        sbReverb.alpha = if (reverbEnabled) 1f else 0.5f
+    }
+
+    private fun saveReverb() {
+        prefs.edit().putBoolean(AudioCaptureService.KEY_REVERB_ENABLED, reverbEnabled)
+            .putFloat(AudioCaptureService.KEY_REVERB_MIX, reverbMix).apply()
+        AudioCaptureService.currentInstance?.setReverb(reverbEnabled, reverbMix)
     }
 
     private fun updateGainLabel(gain: Float) {

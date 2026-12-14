@@ -236,6 +236,40 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Optional reverb after pitch shifting -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="#1E1E1E"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <androidx.appcompat.widget.SwitchCompat
+                android:id="@+id/switchReverb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Reverb"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvReverbMix"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Reverb mix: 30%"
+                android:textColor="#B0BEC5" />
+
+            <SeekBar
+                android:id="@+id/sbReverb"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="30"
+                android:contentDescription="Reverb mix" />
+        </LinearLayout>
+
         <!-- Volume Boost & Soft Limiter Card -->
         <LinearLayout
             android:layout_width="match_parent"
