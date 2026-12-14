@@ -117,18 +117,20 @@ static inline float softSaturate(float x) {
 }
 
 static void reinitSoundTouchInternal() {
-    // Preserve the original low-latency Gaming profile.
-    soundtouch::TransposerBase::setAlgorithm(soundtouch::TransposerBase::LINEAR);
+    // Use smoother interpolation and a short anti-alias filter while retaining
+    // the low-latency Gaming sequence and playback buffer.
+    soundtouch::TransposerBase::setAlgorithm(soundtouch::TransposerBase::CUBIC);
     sSoundTouch = std::make_unique<soundtouch::SoundTouch>();
     sSoundTouch->setSampleRate(static_cast<uint>(sSampleRate));
     sSoundTouch->setChannels(static_cast<uint>(sChannels));
     sSoundTouch->setPitchSemiTones(sCurrentPitch);
-    sSoundTouch->setSetting(SETTING_USE_AA_FILTER, 0);
+    sSoundTouch->setSetting(SETTING_USE_AA_FILTER, 1);
+    sSoundTouch->setSetting(SETTING_AA_FILTER_LENGTH, 32);
     sSoundTouch->setSetting(SETTING_USE_QUICKSEEK, 1);
     sSoundTouch->setSetting(SETTING_SEQUENCE_MS, 20);
     sSoundTouch->setSetting(SETTING_SEEKWINDOW_MS, 10);
     sSoundTouch->setSetting(SETTING_OVERLAP_MS, 5);
-    LOGI("SoundTouch profile: Gaming (20ms sequence)");
+    LOGI("SoundTouch profile: Gaming (cubic, 32-tap filter, 20ms sequence)");
 }
 
 static void reinitProcessorInternal() {
