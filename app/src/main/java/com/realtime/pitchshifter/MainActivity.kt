@@ -2,18 +2,25 @@ package com.realtime.pitchshifter
 
 import android.Manifest
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Button
 import android.widget.ProgressBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
@@ -21,17 +28,35 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private lateinit var mediaProjectionManager: MediaProjectionManager
     private lateinit var btnStart: Button
     private lateinit var btnStop: Button
+    private lateinit var switchOverlay: SwitchCompat
     private lateinit var tvStatus: TextView
     private lateinit var tvEngineInfo: TextView
     private lateinit var pbAudioLevel: ProgressBar
     private lateinit var tvStats: TextView
+
     private lateinit var tvPitchValue: TextView
     private lateinit var sbPitch: SeekBar
     private lateinit var tvGainValue: TextView
     private lateinit var sbGain: SeekBar
+    private lateinit var rgProfile: RadioGroup
 
-    private var currentPitchSemitones = 4.0f
+    private lateinit var prefs: SharedPreferences
+
+    private var currentPitch = 0.0f
     private var currentGain = 1.5f
+    private var currentProfile = 0
+
+    private val overlayPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (Settings.canDrawOverlays(this)) {
+                    startFloatingOverlay()
+                } else {
+                    switchOverlay.isChecked = false
+                    Toast.makeText(this, "Overlay permission not granted", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
 
     private val requestPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissions ->
@@ -48,7 +73,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             if (result.resultCode == RESULT_OK && result.data != null) {
                 startCaptureService(result.resultCode, result.data!!)
             } else {
-                Toast.makeText(this, "Screen capture permission was cancelled", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Screen capture was not started", Toast.LENGTH_SHORT).show()
                 updateUiState(isCapturing = false)
             }
         }
@@ -57,74 +82,123 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        prefs = getSharedPreferences(AudioCaptureService.PREFS_NAME, MODE_PRIVATE)
+        currentPitch = prefs.getFloat(AudioCaptureService.KEY_PITCH, 0.0f)
+        currentGain = prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f)
+        currentProfile = prefs.getInt(AudioCaptureService.KEY_PROFILE, 0)
+
         mediaProjectionManager =
             getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
 
+        initViews()
+        setupListeners()
+        loadSavedState()
+    }
+
+    private fun initViews() {
         btnStart = findViewById(R.id.btnStartCapture)
         btnStop = findViewById(R.id.btnStopCapture)
+        switchOverlay = findViewById(R.id.switchFloatingOverlay)
         tvStatus = findViewById(R.id.tvStatus)
         tvEngineInfo = findViewById(R.id.tvEngineInfo)
         pbAudioLevel = findViewById(R.id.pbAudioLevel)
         tvStats = findViewById(R.id.tvStats)
+
         tvPitchValue = findViewById(R.id.tvPitchValue)
         sbPitch = findViewById(R.id.sbPitch)
         tvGainValue = findViewById(R.id.tvGainValue)
         sbGain = findViewById(R.id.sbGain)
+        rgProfile = findViewById(R.id.rgProfile)
+    }
 
-        // Pitch slider: 0..24 maps to -12..+12 semitones
+    private fun setupListeners() {
+        findViewById<Button>(R.id.btnHelp).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.tips_title)
+                .setMessage(R.string.tips_message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+
+        // Pitch Slider: 0..24 maps to -12..+12 semitones
         sbPitch.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val semitones = (progress - 12).toFloat()
-                currentPitchSemitones = semitones
+                currentPitch = semitones
                 updatePitchLabel(semitones)
-                if (fromUser) {
-                    applyPitch(semitones)
-                }
+                if (fromUser) applyPitch(semitones)
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // Volume Boost slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
+        // Requested Presets: -6, -1, 0, +1, +3, +12
+        findViewById<Button>(R.id.btnP_minus6).setOnClickListener { setPitchProgress(-6) }
+        findViewById<Button>(R.id.btnP_minus1).setOnClickListener { setPitchProgress(-1) }
+        findViewById<Button>(R.id.btnP_0).setOnClickListener { setPitchProgress(0) }
+        findViewById<Button>(R.id.btnP_plus1).setOnClickListener { setPitchProgress(1) }
+        findViewById<Button>(R.id.btnP_plus3).setOnClickListener { setPitchProgress(3) }
+        findViewById<Button>(R.id.btnP_plus12).setOnClickListener { setPitchProgress(12) }
+
+        // Volume Boost Slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val gain = 0.5f + (progress * 0.1f)
                 currentGain = gain
-                tvGainValue.text = String.format("Volume Boost: %.1fx", gain)
-                if (fromUser) {
-                    applyGain(gain)
-                }
+                tvGainValue.text = String.format("Volume Boost: %.1fx (Soft Limiter Active)", gain)
+                if (fromUser) applyGain(gain)
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // Quick buttons
-        findViewById<Button>(R.id.btnDeepVoice).setOnClickListener {
-            setPitchProgress(-6)
-        }
-        findViewById<Button>(R.id.btnNormalPitch).setOnClickListener {
-            setPitchProgress(0)
-        }
-        findViewById<Button>(R.id.btnHighPitch).setOnClickListener {
-            setPitchProgress(4)
-        }
-        findViewById<Button>(R.id.btnChipmunk).setOnClickListener {
-            setPitchProgress(12)
+        // Profile Radio Buttons
+        rgProfile.setOnCheckedChangeListener { _, checkedId ->
+            val profile = if (checkedId == R.id.rbMusic) 1 else 0
+            currentProfile = profile
+            applyProfile(profile)
         }
 
-        btnStart.setOnClickListener {
-            checkAndRequestPermissions()
-        }
-
+        // Start / Stop capture
+        btnStart.setOnClickListener { checkAndRequestPermissions() }
         btnStop.setOnClickListener {
             stopService(Intent(this, AudioCaptureService::class.java))
             updateUiState(isCapturing = false)
         }
 
-        // Set initial labels
-        updatePitchLabel(currentPitchSemitones)
-        tvGainValue.text = String.format("Volume Boost: %.1fx", currentGain)
+        // Floating Overlay Switch
+        switchOverlay.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    overlayPermissionLauncher.launch(intent)
+                } else {
+                    startFloatingOverlay()
+                }
+            } else {
+                stopService(Intent(this, FloatingControlService::class.java))
+            }
+        }
+    }
+
+    private fun loadSavedState() {
+        sbPitch.progress = (currentPitch + 12).toInt().coerceIn(0, 24)
+        updatePitchLabel(currentPitch)
+
+
+        sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
+        tvGainValue.text = String.format("Volume Boost: %.1fx (Soft Limiter Active)", currentGain)
+
+        if (currentProfile == 1) {
+            findViewById<RadioButton>(R.id.rbMusic).isChecked = true
+        } else {
+            findViewById<RadioButton>(R.id.rbGaming).isChecked = true
+        }
+
+        switchOverlay.isChecked = FloatingControlService.isRunning
     }
 
     override fun onResume() {
@@ -132,6 +206,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         AudioCaptureService.metricsListener = this
         val isRunning = AudioCaptureService.currentInstance != null
         updateUiState(isRunning)
+        switchOverlay.isChecked = FloatingControlService.isRunning
     }
 
     override fun onPause() {
@@ -141,20 +216,18 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
 
     private fun setPitchProgress(semitones: Int) {
         sbPitch.progress = semitones + 12
-        currentPitchSemitones = semitones.toFloat()
-        applyPitch(currentPitchSemitones)
+        currentPitch = semitones.toFloat()
+        applyPitch(currentPitch)
     }
 
     private fun updatePitchLabel(semitones: Float) {
         val sign = if (semitones > 0) "+" else ""
         val noteDescription = when (semitones.toInt()) {
-            -12 -> " (One Octave Down)"
-            -7 -> " (Fifth Down)"
             -6 -> " (Deep Voice)"
+            -1 -> " (Semitone Down)"
             0 -> " (Original Pitch)"
-            2 -> " (Whole Tone Up)"
-            4 -> " (Major Third Up)"
-            7 -> " (Fifth Up)"
+            1 -> " (Semitone Up)"
+            3 -> " (Minor Third Up)"
             12 -> " (Chipmunk / Octave Up)"
             else -> ""
         }
@@ -179,6 +252,20 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             }
             startService(intent)
         }
+    }
+
+    private fun applyProfile(profile: Int) {
+        AudioCaptureService.currentInstance?.setProfile(profile) ?: run {
+            val intent = Intent(this, AudioCaptureService::class.java).apply {
+                action = AudioCaptureService.ACTION_UPDATE_PROFILE
+                putExtra(AudioCaptureService.EXTRA_PROFILE, profile)
+            }
+            startService(intent)
+        }
+    }
+
+    private fun startFloatingOverlay() {
+        startService(Intent(this, FloatingControlService::class.java))
     }
 
     private fun checkAndRequestPermissions() {
@@ -221,9 +308,12 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private fun updateUiState(isCapturing: Boolean) {
         btnStart.isEnabled = !isCapturing
         btnStop.isEnabled = isCapturing
+        btnStart.alpha = if (isCapturing) 0.5f else 1.0f
+        btnStop.alpha = if (isCapturing) 1.0f else 0.5f
+
         if (!isCapturing) {
             tvStatus.text = "Status: Stopped"
-            tvStatus.setTextColor(Color.GRAY)
+            tvStatus.setTextColor(Color.parseColor("#9E9E9E"))
             tvEngineInfo.text = "Engine: Offline"
             pbAudioLevel.progress = 0
             tvStats.text = "Captured: 0 samples | Processed: 0 frames"
@@ -240,19 +330,21 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     ) {
         btnStart.isEnabled = !isCapturing
         btnStop.isEnabled = isCapturing
+        btnStart.alpha = if (isCapturing) 0.5f else 1.0f
+        btnStop.alpha = if (isCapturing) 1.0f else 0.5f
 
         if (errorMessage != null) {
             tvStatus.text = "Status: Error - $errorMessage"
-            tvStatus.setTextColor(Color.RED)
+            tvStatus.setTextColor(Color.parseColor("#EF5350"))
             tvEngineInfo.text = "Check Android 14+ permissions and select 'Entire screen'"
             return
         }
 
         if (isCapturing) {
             tvStatus.text = "Status: 🟢 Capturing System Audio"
-            tvStatus.setTextColor(Color.parseColor("#2E7D32"))
+            tvStatus.setTextColor(Color.parseColor("#66BB6A"))
             tvEngineInfo.text = if (engineRunning) {
-                "Engine: 🟢 Oboe Output Stream Active (Shared Mode, 48kHz Stereo)"
+                "Engine: 🟢 Oboe Stream Running (Shared Mode, Soft Limiter ON)"
             } else {
                 "Engine: 🟡 Starting Oboe Stream..."
             }

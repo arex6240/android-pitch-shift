@@ -1,0 +1,168 @@
+package com.realtime.pitchshifter
+
+import android.app.Service
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import kotlin.math.abs
+
+class FloatingControlService : Service() {
+
+    private var windowManager: WindowManager? = null
+    private var floatingView: View? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+
+    companion object {
+        @Volatile
+        var isRunning = false
+            private set
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        setupFloatingView()
+    }
+
+    private fun setupFloatingView() {
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        floatingView = LayoutInflater.from(this).inflate(R.layout.layout_floating_widget, null)
+
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        layoutParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 30
+            y = 200
+        }
+
+        windowManager?.addView(floatingView, layoutParams)
+
+        val layoutCollapsed = floatingView!!.findViewById<LinearLayout>(R.id.layoutCollapsed)
+        val layoutExpanded = floatingView!!.findViewById<LinearLayout>(R.id.layoutExpanded)
+        val tvBadge = floatingView!!.findViewById<TextView>(R.id.tvFloatingPitchBadge)
+        val tvPitch = floatingView!!.findViewById<TextView>(R.id.tvFloatingPitchText)
+        val tvGain = floatingView!!.findViewById<TextView>(R.id.tvFloatingGainText)
+        val sbGain = floatingView!!.findViewById<SeekBar>(R.id.sbFloatingGain)
+        val btnCollapse = floatingView!!.findViewById<TextView>(R.id.btnFloatingCollapse)
+
+        fun updateLabels(pitch: Float, gain: Float) {
+            val sign = if (pitch > 0) "+" else ""
+            tvBadge.text = String.format("🎵 %s%.0f st", sign, pitch)
+            tvPitch.text = String.format("Pitch: %s%.1f semitones", sign, pitch)
+            tvGain.text = String.format("Volume Boost: %.1fx (Soft Limited)", gain)
+        }
+
+        val currentPitch = AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
+        val currentGain = AudioCaptureService.currentInstance?.getCurrentGain() ?: 1.5f
+        updateLabels(currentPitch, currentGain)
+        sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
+
+        // Expand / collapse
+        layoutCollapsed.setOnClickListener {
+            layoutCollapsed.visibility = View.GONE
+            layoutExpanded.visibility = View.VISIBLE
+        }
+
+        btnCollapse.setOnClickListener {
+            layoutExpanded.visibility = View.GONE
+            layoutCollapsed.visibility = View.VISIBLE
+        }
+
+        // Quick Presets: -6, -1, 0, +1, +3, +12
+        val presetMap = mapOf(
+            R.id.btnPresetMinus6 to -6f,
+            R.id.btnPresetMinus1 to -1f,
+            R.id.btnPreset0 to 0f,
+            R.id.btnPresetPlus1 to 1f,
+            R.id.btnPresetPlus3 to 3f,
+            R.id.btnPresetPlus12 to 12f
+        )
+
+        for ((btnId, pitchVal) in presetMap) {
+            floatingView!!.findViewById<Button>(btnId).setOnClickListener {
+                AudioCaptureService.currentInstance?.setPitch(pitchVal)
+                val gain = AudioCaptureService.currentInstance?.getCurrentGain() ?: 1.5f
+                updateLabels(pitchVal, gain)
+            }
+        }
+
+        sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val gain = 0.5f + (progress * 0.1f)
+                AudioCaptureService.currentInstance?.setGain(gain)
+                val pitch = AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
+                updateLabels(pitch, gain)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // Touch & Drag handler for the floating view
+        floatingView!!.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View?, event: MotionEvent?): Boolean {
+                if (event == null || layoutParams == null) return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = layoutParams!!.x
+                        initialY = layoutParams!!.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        return false // Allow click listener to trigger if not dragged
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - initialTouchX).toInt()
+                        val dy = (event.rawY - initialTouchY).toInt()
+                        if (abs(dx) > 10 || abs(dy) > 10) {
+                            layoutParams!!.x = initialX + dx
+                            layoutParams!!.y = initialY + dy
+                            windowManager?.updateViewLayout(floatingView, layoutParams)
+                            return true
+                        }
+                    }
+                }
+                return false
+            }
+        })
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        isRunning = false
+        floatingView?.let {
+            try {
+                windowManager?.removeView(it)
+            } catch (e: Exception) {
+                // Ignore
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -38,14 +39,27 @@ class AudioCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
-        const val ACTION_UPDATE_PITCH = "action_update_pitch"
-        const val ACTION_UPDATE_GAIN = "action_update_gain"
+
+        const val ACTION_UPDATE_PITCH = "com.realtime.pitchshifter.ACTION_UPDATE_PITCH"
+        const val ACTION_UPDATE_GAIN = "com.realtime.pitchshifter.ACTION_UPDATE_GAIN"
+        const val ACTION_UPDATE_PROFILE = "com.realtime.pitchshifter.ACTION_UPDATE_PROFILE"
+        const val ACTION_PITCH_UP = "com.realtime.pitchshifter.ACTION_PITCH_UP"
+        const val ACTION_PITCH_DOWN = "com.realtime.pitchshifter.ACTION_PITCH_DOWN"
+        const val ACTION_PITCH_RESET = "com.realtime.pitchshifter.ACTION_PITCH_RESET"
+        const val ACTION_STOP_SERVICE = "com.realtime.pitchshifter.ACTION_STOP_SERVICE"
+
         const val EXTRA_PITCH = "extra_pitch"
         const val EXTRA_GAIN = "extra_gain"
+        const val EXTRA_PROFILE = "extra_profile"
+
+        const val PREFS_NAME = "PitchShifterPrefs"
+        const val KEY_PITCH = "saved_pitch"
+        const val KEY_GAIN = "saved_gain"
+        const val KEY_PROFILE = "saved_profile"
 
         private const val TAG = "AudioCaptureService"
         private const val CHANNEL_ID = "pitch_shifter_channel"
-        private const val NOTIFICATION_ID = 1
+        private const val NOTIFICATION_ID = 1001
         private const val CHANNELS = 2
 
         @Volatile
@@ -55,7 +69,6 @@ class AudioCaptureService : Service() {
         @Volatile
         var metricsListener: MetricsListener? = null
 
-        // In-memory fallback for MediaProjection token across IPC
         @Volatile
         var capturedResultCode: Int = Activity.RESULT_CANCELED
 
@@ -70,10 +83,11 @@ class AudioCaptureService : Service() {
     private var captureThread: Thread? = null
 
     @Volatile
-    private var currentPitch: Float = 4.0f // Default +4 semitones for unmistakable pitch shift
-
+    private var currentPitch: Float = 0.0f
     @Volatile
     private var currentGain: Float = 1.5f
+    @Volatile
+    private var currentProfile: Int = 0 // 0 = Gaming/Low Latency, 1 = Music Hi-Fi
 
     private var totalCapturedSamples: Long = 0
     private var lastErrorMessage: String? = null
@@ -82,6 +96,7 @@ class AudioCaptureService : Service() {
     private external fun startNativeAudioEngine(sampleRate: Int, channels: Int): Boolean
     private external fun setNativePitch(semitones: Float)
     private external fun setNativeGain(gain: Float)
+    private external fun setNativeProfile(profileId: Int)
     private external fun getNativeProcessedFrames(): Long
     private external fun isNativeEngineRunning(): Boolean
     private external fun processAudioBuffer(buffer: ShortArray, size: Int)
@@ -96,19 +111,47 @@ class AudioCaptureService : Service() {
     override fun onCreate() {
         super.onCreate()
         currentInstance = this
+
+        // Load saved preferences
+        val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        currentPitch = prefs.getFloat(KEY_PITCH, 0.0f)
+        currentGain = prefs.getFloat(KEY_GAIN, 1.5f)
+        currentProfile = prefs.getInt(KEY_PROFILE, 0)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_UPDATE_PITCH) {
-            val pitch = intent.getFloatExtra(EXTRA_PITCH, currentPitch)
-            setPitch(pitch)
-            return START_NOT_STICKY
-        }
-
-        if (intent?.action == ACTION_UPDATE_GAIN) {
-            val gain = intent.getFloatExtra(EXTRA_GAIN, currentGain)
-            setGain(gain)
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_PITCH_UP -> {
+                setPitch((currentPitch + 1f).coerceIn(-12f, 12f))
+                return START_NOT_STICKY
+            }
+            ACTION_PITCH_DOWN -> {
+                setPitch((currentPitch - 1f).coerceIn(-12f, 12f))
+                return START_NOT_STICKY
+            }
+            ACTION_PITCH_RESET -> {
+                setPitch(0f)
+                return START_NOT_STICKY
+            }
+            ACTION_STOP_SERVICE -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_PITCH -> {
+                val pitch = intent.getFloatExtra(EXTRA_PITCH, currentPitch)
+                setPitch(pitch)
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_GAIN -> {
+                val gain = intent.getFloatExtra(EXTRA_GAIN, currentGain)
+                setGain(gain)
+                return START_NOT_STICKY
+            }
+            ACTION_UPDATE_PROFILE -> {
+                val profile = intent.getIntExtra(EXTRA_PROFILE, currentProfile)
+                setProfile(profile)
+                return START_NOT_STICKY
+            }
         }
 
         createNotificationChannel()
@@ -123,8 +166,6 @@ class AudioCaptureService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
-        // In Android, Activity.RESULT_OK is -1, and RESULT_CANCELED is 0.
-        // Retrieve result code from intent or fallback to in-memory static token
         val resultCode = if (intent?.hasExtra(EXTRA_RESULT_CODE) == true) {
             intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
         } else {
@@ -142,7 +183,6 @@ class AudioCaptureService : Service() {
             intent?.getParcelableExtra(EXTRA_DATA)
         }) ?: capturedData
 
-        // Validation: must be Activity.RESULT_OK (-1) and data intent must be present
         if (resultCode != Activity.RESULT_OK || data == null) {
             lastErrorMessage = "Screen capture permission not granted (resultCode=$resultCode, data=${if (data != null) "valid" else "null"})."
             Log.e(TAG, lastErrorMessage!!)
@@ -163,7 +203,6 @@ class AudioCaptureService : Service() {
             return START_NOT_STICKY
         }
 
-        // Required on Android 14+ before using MediaProjection
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 Log.i(TAG, "MediaProjection stopped by system")
@@ -176,21 +215,47 @@ class AudioCaptureService : Service() {
         return START_NOT_STICKY
     }
 
+    fun getCurrentPitch(): Float = currentPitch
+    fun getCurrentGain(): Float = currentGain
+    fun getCurrentProfile(): Int = currentProfile
+
     fun setPitch(semitones: Float) {
         currentPitch = semitones
         setNativePitch(semitones)
+        savePref(KEY_PITCH, semitones)
+        updateNotification()
+        notifyMetrics(0)
         Log.i(TAG, "Pitch updated to $semitones semitones")
     }
 
     fun setGain(gain: Float) {
         currentGain = gain
         setNativeGain(gain)
+        savePref(KEY_GAIN, gain)
+        updateNotification()
+        notifyMetrics(0)
         Log.i(TAG, "Gain updated to ${gain}x")
+    }
+
+    fun setProfile(profile: Int) {
+        currentProfile = profile
+        setNativeProfile(profile)
+        savePref(KEY_PROFILE, profile)
+        notifyMetrics(0)
+        Log.i(TAG, "Profile updated to $profile")
+    }
+
+    private fun savePref(key: String, value: Any) {
+        val editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+        when (value) {
+            is Float -> editor.putFloat(key, value)
+            is Int -> editor.putInt(key, value)
+        }
+        editor.apply()
     }
 
     private fun startAudioCapture() {
         try {
-            // Exclude our own UID so our Oboe playback doesn't get captured back (prevents feedback loop!)
             val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection!!)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -201,7 +266,6 @@ class AudioCaptureService : Service() {
             var chosenSampleRate = 48000
             var record: AudioRecord? = null
 
-            // Try 48kHz first, fallback to 44.1kHz if device prefers it
             for (rate in intArrayOf(48000, 44100)) {
                 val audioFormat = AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -245,7 +309,6 @@ class AudioCaptureService : Service() {
             }
             audioRecord = record
 
-            // Start native engine
             val engineStarted = startNativeAudioEngine(chosenSampleRate, CHANNELS)
             if (!engineStarted) {
                 lastErrorMessage = "Native audio output stream failed to start."
@@ -255,11 +318,10 @@ class AudioCaptureService : Service() {
                 return
             }
 
-            // Apply initial pitch & gain
             setNativePitch(currentPitch)
             setNativeGain(currentGain)
+            setNativeProfile(currentProfile)
 
-            // Start capture
             audioRecord?.startRecording()
             isCapturing = true
             totalCapturedSamples = 0
@@ -283,7 +345,6 @@ class AudioCaptureService : Service() {
                         totalCapturedSamples += read
                         processAudioBuffer(buffer, read)
 
-                        // Calculate RMS for visual signal meter
                         for (i in 0 until read) {
                             val sample = buffer[i].toDouble() / 32768.0
                             sumSquares += sample * sample
@@ -291,12 +352,11 @@ class AudioCaptureService : Service() {
                         sampleCountInInterval += read
 
                         val now = System.currentTimeMillis()
-                        if (now - lastUiUpdate >= 100) {
+                        if (now - lastUiUpdate >= 80) {
                             val rms = if (sampleCountInInterval > 0) {
                                 sqrt(sumSquares / sampleCountInInterval)
                             } else 0.0
 
-                            // Convert RMS to percentage (0..100)
                             val percent = (rms * 250).toInt().coerceIn(0, 100)
                             notifyMetrics(percent)
 
@@ -311,7 +371,8 @@ class AudioCaptureService : Service() {
             }, "AudioCaptureThread")
             captureThread?.start()
 
-            Log.i(TAG, "Audio capture and pitch shifter pipeline running successfully at $chosenSampleRate Hz")
+            Log.i(TAG, "Audio capture running at $chosenSampleRate Hz")
+            updateNotification()
             notifyMetrics(0)
         } catch (e: Exception) {
             lastErrorMessage = "Exception starting capture: ${e.message}"
@@ -334,6 +395,69 @@ class AudioCaptureService : Service() {
                 errorMessage = lastErrorMessage
             )
         }
+    }
+
+    private fun updateNotification() {
+        if (!isCapturing) return
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(NOTIFICATION_ID, createNotification())
+    }
+
+    private fun createNotification(): Notification {
+        val sign = if (currentPitch > 0) "+" else ""
+        val contentText = String.format("Pitch: %s%.1f st | Gain: %.1fx", sign, currentPitch, currentGain)
+
+        // PendingIntent flags
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+
+        // Tap to open MainActivity
+        val openAppIntent = Intent(this, MainActivity::class.java)
+        val openAppPendingIntent = PendingIntent.getActivity(this, 0, openAppIntent, flags)
+
+        // Action: [-1 st]
+        val downIntent = Intent(this, AudioCaptureService::class.java).apply { action = ACTION_PITCH_DOWN }
+        val downPendingIntent = PendingIntent.getService(this, 1, downIntent, flags)
+
+        // Action: [+1 st]
+        val upIntent = Intent(this, AudioCaptureService::class.java).apply { action = ACTION_PITCH_UP }
+        val upPendingIntent = PendingIntent.getService(this, 2, upIntent, flags)
+
+        // Action: [0 st (Reset)]
+        val resetIntent = Intent(this, AudioCaptureService::class.java).apply { action = ACTION_PITCH_RESET }
+        val resetPendingIntent = PendingIntent.getService(this, 3, resetIntent, flags)
+
+        // Action: [Stop]
+        val stopIntent = Intent(this, AudioCaptureService::class.java).apply { action = ACTION_STOP_SERVICE }
+        val stopPendingIntent = PendingIntent.getService(this, 4, stopIntent, flags)
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Pitch Shifter Active")
+            .setContentText(contentText)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(openAppPendingIntent)
+            .setOngoing(true)
+            .addAction(android.R.drawable.arrow_down_float, "-1 st", downPendingIntent)
+            .addAction(android.R.drawable.arrow_up_float, "+1 st", upPendingIntent)
+            .addAction(android.R.drawable.ic_menu_rotate, "Reset", resetPendingIntent)
+            .addAction(android.R.drawable.ic_delete, "Stop", stopPendingIntent)
+            .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setShowActionsInCompactView(0, 1, 3))
+            .build()
+    }
+
+    private fun createNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Audio capture notifications with playback controls"
+        }
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(channel)
     }
 
     override fun onDestroy() {
@@ -366,26 +490,5 @@ class AudioCaptureService : Service() {
 
         notifyMetrics(0)
         Log.i(TAG, "Audio capture service destroyed")
-    }
-
-    private fun createNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.channel_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = "Audio capture notification channel"
-        }
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(channel)
-    }
-
-    private fun createNotification(): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Pitch Shifter Active")
-            .setContentText("Capturing and pitch-shifting system audio...")
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setOngoing(true)
-            .build()
     }
 }

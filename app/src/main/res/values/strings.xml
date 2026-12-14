@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">Pitch Shifter</string>
     <string name="channel_name">Audio Capture</string>
+    <string name="help_description">Show tips</string>
+    <string name="tips_title">Tips for best results</string>
+    <string name="tips_message">• When Android asks to start recording or casting, choose Entire screen to capture background apps.\n\n• Pull down the notification shade to adjust pitch without switching apps.</string>
 </resources>

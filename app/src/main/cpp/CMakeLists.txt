@@ -46,6 +46,7 @@ if(NOT soundtouch_POPULATED)
 
     target_include_directories(SoundTouch PUBLIC
         "${soundtouch_SOURCE_DIR}/include"
+        "${soundtouch_SOURCE_DIR}/source/SoundTouch"
     )
 
     target_compile_definitions(SoundTouch PRIVATE
