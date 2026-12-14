@@ -56,6 +56,8 @@ class AudioCaptureService : Service() {
         const val KEY_PROFILE = "saved_profile"
         const val KEY_REVERB_ENABLED = "reverb_enabled"
         const val KEY_REVERB_MIX = "reverb_mix"
+        const val KEY_REVERB_LOW_CUT = "reverb_low_cut"
+        const val KEY_REVERB_HIGH_CUT = "reverb_high_cut"
 
         private const val TAG = "AudioCaptureService"
         private const val CHANNEL_ID = "pitch_shifter_channel"
@@ -91,6 +93,8 @@ class AudioCaptureService : Service() {
 
     private var reverbEnabled = false
     private var reverbMix = 0.3f
+    private var reverbLowCut = 0f
+    private var reverbHighCut = 0f
     private var lastErrorMessage: String? = null
 
     // JNI methods
@@ -98,7 +102,7 @@ class AudioCaptureService : Service() {
     private external fun setNativePitch(semitones: Float)
     private external fun setNativeGain(gain: Float)
     private external fun setNativeProfile(profileId: Int)
-    private external fun setNativeReverb(enabled: Boolean, mix: Float)
+    private external fun setNativeReverb(enabled: Boolean, mix: Float, lowCut: Float, highCut: Float)
     private external fun isNativeEngineRunning(): Boolean
     private external fun processAudioBuffer(buffer: ShortArray, size: Int)
     private external fun stopNativeAudioEngine()
@@ -120,6 +124,8 @@ class AudioCaptureService : Service() {
         currentProfile = if (prefs.getInt(KEY_PROFILE, 0) == 0) 0 else 1
         reverbEnabled = prefs.getBoolean(KEY_REVERB_ENABLED, false)
         reverbMix = prefs.getFloat(KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
+        reverbLowCut = prefs.getFloat(KEY_REVERB_LOW_CUT, 0f).coerceIn(0f, 1000f)
+        reverbHighCut = prefs.getFloat(KEY_REVERB_HIGH_CUT, 0f).coerceIn(0f, 20000f)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -248,10 +254,12 @@ class AudioCaptureService : Service() {
         Log.i(TAG, "Profile updated to $profile")
     }
 
-    fun setReverb(enabled: Boolean, mix: Float) {
+    fun setReverb(enabled: Boolean, mix: Float, lowCut: Float, highCut: Float) {
         reverbEnabled = enabled
         reverbMix = mix.coerceIn(0f, 1f)
-        setNativeReverb(reverbEnabled, reverbMix)
+        reverbLowCut = lowCut.coerceIn(0f, 1000f)
+        reverbHighCut = highCut.coerceIn(0f, 20000f)
+        setNativeReverb(reverbEnabled, reverbMix, reverbLowCut, reverbHighCut)
     }
 
     private fun savePref(key: String, value: Any) {
@@ -334,7 +342,7 @@ class AudioCaptureService : Service() {
 
             setNativePitch(currentPitch)
             setNativeGain(currentGain)
-            setNativeReverb(reverbEnabled, reverbMix)
+            setNativeReverb(reverbEnabled, reverbMix, reverbLowCut, reverbHighCut)
 
             audioRecord?.startRecording()
             isCapturing = true

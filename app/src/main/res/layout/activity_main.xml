@@ -268,6 +268,36 @@
                 android:max="100"
                 android:progress="30"
                 android:contentDescription="Reverb mix" />
+
+            <TextView
+                android:id="@+id/tvLowCut"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Low cut: Off"
+                android:textColor="#B0BEC5" />
+            <SeekBar
+                android:id="@+id/sbLowCut"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="0"
+                android:contentDescription="Reverb low cut" />
+
+            <TextView
+                android:id="@+id/tvHighCut"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="High cut: Off"
+                android:textColor="#B0BEC5" />
+            <SeekBar
+                android:id="@+id/sbHighCut"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="100"
+                android:progress="100"
+                android:contentDescription="Reverb high cut" />
         </LinearLayout>
 
         <!-- Volume Boost & Soft Limiter Card -->

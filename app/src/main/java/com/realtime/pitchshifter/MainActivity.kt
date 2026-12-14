@@ -41,6 +41,10 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private lateinit var switchReverb: SwitchCompat
     private lateinit var sbReverb: SeekBar
     private lateinit var tvReverbMix: TextView
+    private lateinit var sbLowCut: SeekBar
+    private lateinit var sbHighCut: SeekBar
+    private lateinit var tvLowCut: TextView
+    private lateinit var tvHighCut: TextView
 
     private lateinit var prefs: SharedPreferences
 
@@ -49,6 +53,8 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     private var currentProfile = 0
     private var reverbEnabled = false
     private var reverbMix = 0.3f
+    private var lowCutProgress = 0
+    private var highCutProgress = 100
 
     private val overlayPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -92,6 +98,8 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         currentProfile = if (prefs.getInt(AudioCaptureService.KEY_PROFILE, 0) == 0) 0 else 1
         reverbEnabled = prefs.getBoolean(AudioCaptureService.KEY_REVERB_ENABLED, false)
         reverbMix = prefs.getFloat(AudioCaptureService.KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
+        lowCutProgress = prefs.getInt("reverb_low_progress", 0).coerceIn(0, 100)
+        highCutProgress = prefs.getInt("reverb_high_progress", 100).coerceIn(0, 100)
 
         mediaProjectionManager =
             getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -117,6 +125,10 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         switchReverb = findViewById(R.id.switchReverb)
         sbReverb = findViewById(R.id.sbReverb)
         tvReverbMix = findViewById(R.id.tvReverbMix)
+        sbLowCut = findViewById(R.id.sbLowCut)
+        sbHighCut = findViewById(R.id.sbHighCut)
+        tvLowCut = findViewById(R.id.tvLowCut)
+        tvHighCut = findViewById(R.id.tvHighCut)
     }
 
     private fun setupListeners() {
@@ -159,6 +171,18 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
+
+        fun cutListener(isLow: Boolean) = object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (isLow) lowCutProgress = progress else highCutProgress = progress
+                updateReverbControls()
+                if (fromUser) saveReverb()
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        }
+        sbLowCut.setOnSeekBarChangeListener(cutListener(true))
+        sbHighCut.setOnSeekBarChangeListener(cutListener(false))
 
         // Volume Boost Slider: 0..25 maps to 0.5x..3.0x (0.5 + progress * 0.1)
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -210,6 +234,8 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
 
 
         sbReverb.progress = (reverbMix * 100).toInt()
+        sbLowCut.progress = lowCutProgress
+        sbHighCut.progress = highCutProgress
         switchReverb.isChecked = reverbEnabled
         updateReverbControls()
 
@@ -265,16 +291,34 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         }
     }
 
+    private fun lowCutHz(): Float = if (lowCutProgress == 0) 0f else (20.0 * Math.pow(50.0, (lowCutProgress - 1) / 99.0)).toFloat()
+    private fun highCutHz(): Float = if (highCutProgress == 100) 0f else (1000.0 * Math.pow(20.0, highCutProgress / 99.0)).toFloat()
+    private fun formatCut(hz: Float): String = when {
+        hz == 0f -> "Off"
+        hz >= 1000f -> String.format("%.1f kHz", hz / 1000f)
+        else -> "${hz.toInt()} Hz"
+    }
+
     private fun updateReverbControls() {
         tvReverbMix.text = "Reverb mix: ${(reverbMix * 100).toInt()}%"
+        tvLowCut.text = "Low cut: ${formatCut(lowCutHz())}"
+        tvHighCut.text = "High cut: ${formatCut(highCutHz())}"
+        sbLowCut.isEnabled = reverbEnabled
+        sbHighCut.isEnabled = reverbEnabled
+        sbLowCut.alpha = if (reverbEnabled) 1f else 0.5f
+        sbHighCut.alpha = if (reverbEnabled) 1f else 0.5f
         sbReverb.isEnabled = reverbEnabled
         sbReverb.alpha = if (reverbEnabled) 1f else 0.5f
     }
 
     private fun saveReverb() {
         prefs.edit().putBoolean(AudioCaptureService.KEY_REVERB_ENABLED, reverbEnabled)
-            .putFloat(AudioCaptureService.KEY_REVERB_MIX, reverbMix).apply()
-        AudioCaptureService.currentInstance?.setReverb(reverbEnabled, reverbMix)
+            .putFloat(AudioCaptureService.KEY_REVERB_MIX, reverbMix)
+            .putFloat(AudioCaptureService.KEY_REVERB_LOW_CUT, lowCutHz())
+            .putFloat(AudioCaptureService.KEY_REVERB_HIGH_CUT, highCutHz())
+            .putInt("reverb_low_progress", lowCutProgress)
+            .putInt("reverb_high_progress", highCutProgress).apply()
+        AudioCaptureService.currentInstance?.setReverb(reverbEnabled, reverbMix, lowCutHz(), highCutHz())
     }
 
     private fun updateGainLabel(gain: Float) {

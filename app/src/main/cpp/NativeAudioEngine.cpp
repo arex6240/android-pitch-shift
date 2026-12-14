@@ -245,9 +245,10 @@ Java_com_realtime_pitchshifter_AudioCaptureService_setNativeGain(
 
 JNIEXPORT void JNICALL
 Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverb(
-        JNIEnv *, jobject, jboolean enabled, jfloat mix) {
+        JNIEnv *, jobject, jboolean enabled, jfloat mix, jfloat lowCut, jfloat highCut) {
     std::lock_guard<std::mutex> lock(sEngineMutex);
     sReverb.setMix(mix);
+    sReverb.setCuts(lowCut, highCut);
     sReverb.setEnabled(enabled == JNI_TRUE, sSampleRate);
 }
 
