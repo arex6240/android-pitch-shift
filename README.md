@@ -13,6 +13,7 @@ for Music mode.
 - Low-latency native audio processing with Oboe
 - Signalsmith Stretch for music and SoundTouch for low-latency gaming
 - Native C++ engine exposed to Kotlin through JNI
+- Optional stereo room reverb with mix, filtering, and advanced controls
 
 ## Requirements
 
@@ -41,6 +42,19 @@ From a terminal, a debug APK can be built with:
 ```
 
 The APK is written to `app/build/outputs/apk/debug/`.
+
+## Room reverb
+
+Enable reverb in the app and adjust **Reverb mix** to blend the effect with the
+original signal. Use **Low cut** and **High cut** to shape the reverb's frequency
+range. Open **More reverb settings** to enable and adjust:
+
+- **Pre-delay**: time before the reverb begins (0–200 ms).
+- **Decay**: how long the reverb tail lasts (0.3–6.0 seconds).
+- **Stereo width**: the width of the reverb (0–200%).
+
+Each advanced control has its own switch; when off, the room default is used.
+Turning reverb off bypasses the effect.
 
 ## Project structure
 
