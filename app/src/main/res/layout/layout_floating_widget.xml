@@ -29,7 +29,7 @@
     <!-- Expanded Mini Control Card -->
     <LinearLayout
         android:id="@+id/layoutExpanded"
-        android:layout_width="280dp"
+        android:layout_width="250dp"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:background="#FA1E1E1E"
@@ -57,7 +57,7 @@
             <TextView
                 android:id="@+id/btnFloatingCollapse"
                 android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_height="48dp"
                 android:gravity="center"
                 android:text="✕"
                 android:textColor="#B0BEC5"
@@ -75,84 +75,12 @@
             android:textStyle="bold"
             android:layout_marginTop="6dp" />
 
-        <!-- Quick Presets Requested: -6, -1, 0, +1, +3, +12 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="6dp">
-
-            <Button
-                android:id="@+id/btnPresetMinus6"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="-6"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp"
-                android:layout_marginEnd="2dp" />
-
-            <Button
-                android:id="@+id/btnPresetMinus1"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="-1"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp"
-                android:layout_marginEnd="2dp" />
-
-            <Button
-                android:id="@+id/btnPreset0"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="0"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp"
-                android:layout_marginEnd="2dp" />
-
-            <Button
-                android:id="@+id/btnPresetPlus1"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="+1"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp"
-                android:layout_marginEnd="2dp" />
-
-            <Button
-                android:id="@+id/btnPresetPlus3"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="+3"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp"
-                android:layout_marginEnd="2dp" />
-
-            <Button
-                android:id="@+id/btnPresetPlus12"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1"
-                android:text="+12"
-                android:textSize="11sp"
-                android:background="#333333"
-                android:textColor="#FFFFFF"
-                android:padding="0dp" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button android:id="@+id/btnPitchDown" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:text="−" android:contentDescription="Lower pitch one semitone" />
+            <Button android:id="@+id/btnPitchReset" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:text="0" android:contentDescription="Reset pitch" />
+            <Button android:id="@+id/btnPitchUp" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:text="+" android:contentDescription="Raise pitch one semitone" />
         </LinearLayout>
+        <Button android:id="@+id/btnOpenApp" android:layout_width="match_parent" android:layout_height="48dp" android:text="Open app" />
 
         <!-- Volume Boost Header -->
         <TextView

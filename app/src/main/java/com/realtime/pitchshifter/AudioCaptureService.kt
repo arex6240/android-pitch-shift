@@ -79,6 +79,7 @@ class AudioCaptureService : Service() {
     }
 
     private var mediaProjection: MediaProjection? = null
+    private var shuttingDown = false
     private var audioRecord: AudioRecord? = null
     @Volatile
     private var isCapturing = false
@@ -122,7 +123,7 @@ class AudioCaptureService : Service() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         currentPitch = prefs.getFloat(KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(KEY_GAIN, 1.5f)
-        currentProfile = if (prefs.getInt(KEY_PROFILE, 0) == 0) 0 else 1
+        currentProfile = prefs.getInt(KEY_PROFILE, 0).coerceIn(0, 2)
         reverbEnabled = prefs.getBoolean(KEY_REVERB_ENABLED, false)
         reverbMix = prefs.getFloat(KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
         reverbLowCut = prefs.getFloat(KEY_REVERB_LOW_CUT, 0f).coerceIn(0f, 1000f)
@@ -215,6 +216,7 @@ class AudioCaptureService : Service() {
 
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
+                if (shuttingDown) return
                 Log.i(TAG, "MediaProjection stopped by system")
                 lastErrorMessage = "MediaProjection stopped by system."
                 stopSelf()
@@ -228,6 +230,7 @@ class AudioCaptureService : Service() {
     fun getCurrentPitch(): Float = currentPitch
     fun getCurrentGain(): Float = currentGain
     fun getCurrentProfile(): Int = currentProfile
+    fun isCaptureActive(): Boolean = isCapturing
 
     fun setPitch(semitones: Float) {
         currentPitch = semitones
@@ -379,7 +382,7 @@ class AudioCaptureService : Service() {
                 while (isCapturing) {
                     // Smaller reads feed the low-latency processor more often.
                     // Music retains its existing larger read size.
-                    val requestedSamples = if (currentProfile == 0) {
+                    val requestedSamples = if (currentProfile != 1) {
                         minOf(buffer.size, (chosenSampleRate / 100) * CHANNELS)
                     } else buffer.size
                     val read = audioRecord?.read(buffer, 0, requestedSamples) ?: 0
@@ -500,6 +503,7 @@ class AudioCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        shuttingDown = true
         super.onDestroy()
         currentInstance = null
         isCapturing = false

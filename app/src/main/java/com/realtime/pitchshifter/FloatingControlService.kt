@@ -76,8 +76,11 @@ class FloatingControlService : Service() {
             tvGain.text = String.format("Volume Boost: %.1fx (Soft Limited)", gain)
         }
 
-        val currentPitch = AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
-        val currentGain = AudioCaptureService.currentInstance?.getCurrentGain() ?: 1.5f
+        val prefs = getSharedPreferences(AudioCaptureService.PREFS_NAME, MODE_PRIVATE)
+        val currentPitch = if (RoutingSession.service != null) prefs.getFloat(AudioCaptureService.KEY_PITCH, 0f)
+            else AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
+        val currentGain = if (RoutingSession.service != null) prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f)
+            else AudioCaptureService.currentInstance?.getCurrentGain() ?: 1.5f
         updateLabels(currentPitch, currentGain)
         sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
 
@@ -92,29 +95,30 @@ class FloatingControlService : Service() {
             layoutCollapsed.visibility = View.VISIBLE
         }
 
-        // Quick Presets: -6, -1, 0, +1, +3, +12
-        val presetMap = mapOf(
-            R.id.btnPresetMinus6 to -6f,
-            R.id.btnPresetMinus1 to -1f,
-            R.id.btnPreset0 to 0f,
-            R.id.btnPresetPlus1 to 1f,
-            R.id.btnPresetPlus3 to 3f,
-            R.id.btnPresetPlus12 to 12f
-        )
-
-        for ((btnId, pitchVal) in presetMap) {
-            floatingView!!.findViewById<Button>(btnId).setOnClickListener {
-                AudioCaptureService.currentInstance?.setPitch(pitchVal)
-                val gain = AudioCaptureService.currentInstance?.getCurrentGain() ?: 1.5f
-                updateLabels(pitchVal, gain)
-            }
+        fun setWidgetPitch(pitch: Float) {
+            val value = pitch.coerceIn(-12f, 12f)
+            AudioCaptureService.currentInstance?.setPitch(value)
+            try { RoutingSession.service?.setPitch(value) } catch (_: Exception) { }
+            prefs.edit().putFloat(AudioCaptureService.KEY_PITCH, value).apply()
+            updateLabels(value, prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f))
+        }
+        fun currentWidgetPitch(): Float = AudioCaptureService.currentInstance?.getCurrentPitch()
+            ?: prefs.getFloat(AudioCaptureService.KEY_PITCH, 0f)
+        floatingView!!.findViewById<Button>(R.id.btnPitchDown).setOnClickListener { setWidgetPitch(currentWidgetPitch() - 1f) }
+        floatingView!!.findViewById<Button>(R.id.btnPitchReset).setOnClickListener { setWidgetPitch(0f) }
+        floatingView!!.findViewById<Button>(R.id.btnPitchUp).setOnClickListener { setWidgetPitch(currentWidgetPitch() + 1f) }
+        floatingView!!.findViewById<Button>(R.id.btnOpenApp).setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
 
         sbGain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val gain = 0.5f + (progress * 0.1f)
                 AudioCaptureService.currentInstance?.setGain(gain)
-                val pitch = AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
+                try { RoutingSession.service?.setGain(gain) } catch (_: Exception) { }
+                if (RoutingSession.service != null) prefs.edit().putFloat(AudioCaptureService.KEY_GAIN, gain).apply()
+                val pitch = if (RoutingSession.service != null) prefs.getFloat(AudioCaptureService.KEY_PITCH, 0f)
+                    else AudioCaptureService.currentInstance?.getCurrentPitch() ?: 0f
                 updateLabels(pitch, gain)
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}

@@ -25,7 +25,7 @@ static int sChannels = 2;
 static int sSampleRate = 48000;
 static float sCurrentPitch = 0.0f;  // Default 0 semitones
 static float sCurrentGain = 1.5f;   // Volume boost
-static int sCurrentProfile = 0;     // 0 = SoundTouch Gaming, 1 = Signalsmith Music
+static int sCurrentProfile = 0;     // 0 = Gaming, 1 = Music, 2 = raw bypass
 // Gaming can briefly play processed audio 1% faster to shed excess backlog.
 // SoundTouch tempo adjustment keeps the requested pitch unchanged.
 static bool sGamingCatchUp = false;
@@ -46,13 +46,16 @@ public:
         mMinAvailable.store(UINT64_MAX);
         mMaxAvailable.store(0);
         mPrimed = false;
+        mFlushRequested.store(false);
         setProfile(sampleRate, profile);
     }
 
     void setProfile(int sampleRate, int profile) {
         // Music processing emits larger batches; retain more safety margin.
-        mPrebuffer.store(static_cast<uint64_t>(sampleRate * (profile != 0 ? 0.40 : 0.08)));
+        mPrebuffer.store(static_cast<uint64_t>(sampleRate * (profile == 1 ? 0.40 : 0.08)));
     }
+
+    void requestFlush() { mFlushRequested.store(true, std::memory_order_release); }
 
     void push(const int16_t *input, uint64_t frames) {
         const uint64_t write = mWrite.load(std::memory_order_relaxed);
@@ -69,7 +72,12 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream *, void *audioData,
                                           int32_t numFrames) override {
         auto *output = static_cast<int16_t *>(audioData);
-        const uint64_t read = mRead.load(std::memory_order_relaxed);
+        uint64_t read = mRead.load(std::memory_order_relaxed);
+        if (mFlushRequested.exchange(false, std::memory_order_acq_rel)) {
+            read = mWrite.load(std::memory_order_acquire);
+            mRead.store(read, std::memory_order_release);
+            mPrimed = false;
+        }
         const uint64_t available = mWrite.load(std::memory_order_acquire) - read;
         // Only the callback writes extrema; the worker periodically resets them.
         auto minValue = mMinAvailable.load(std::memory_order_relaxed);
@@ -112,6 +120,7 @@ private:
     std::atomic<uint64_t> mRead{0}, mWrite{0}, mPrebuffer{0};
     std::atomic<uint64_t> mUnderruns{0}, mDroppedFrames{0};
     std::atomic<uint64_t> mMinAvailable{UINT64_MAX}, mMaxAvailable{0};
+    std::atomic<bool> mFlushRequested{false};
     bool mPrimed = false; // callback thread only
 };
 
@@ -160,7 +169,7 @@ static void reinitProcessorInternal() {
         sSignalsmith->setTransposeSemitones(sCurrentPitch);
         LOGI("Signalsmith Music initialized: input latency=%d, output latency=%d frames",
              sSignalsmith->inputLatency(), sSignalsmith->outputLatency());
-    } else {
+    } else if (sCurrentProfile == 0) {
         reinitSoundTouchInternal();
     }
 }
@@ -263,9 +272,13 @@ JNIEXPORT void JNICALL
 Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(
         JNIEnv *env, jobject /* this */, jint profileId) {
     std::lock_guard<std::mutex> lock(sEngineMutex);
+    if (profileId < 0 || profileId > 2 || profileId == sCurrentProfile) return;
     sCurrentProfile = profileId;
     sOutputQueue.setProfile(sSampleRate, profileId);
-    if (sSoundTouch || sSignalsmith) reinitProcessorInternal();
+    if (sOutputStream) {
+        reinitProcessorInternal();
+        sOutputQueue.requestFlush();
+    }
 }
 
 JNIEXPORT jboolean JNICALL
@@ -281,7 +294,7 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
 
     std::lock_guard<std::mutex> lock(sEngineMutex);
 
-    if ((!sSoundTouch && !sSignalsmith) || !sOutputStream) {
+    if (!sOutputStream || (sCurrentProfile != 2 && !sSoundTouch && !sSignalsmith)) {
         return;
     }
 
@@ -291,6 +304,13 @@ Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(
 
     int numSamples = size;
     int numFrames = numSamples / sChannels;
+
+    // Preserve the captured 16-bit PCM exactly, without any DSP or gain.
+    if (sCurrentProfile == 2) {
+        sOutputQueue.push(reinterpret_cast<const int16_t *>(inputSamples), numFrames);
+        env->ReleaseShortArrayElements(buffer, inputSamples, JNI_ABORT);
+        return;
+    }
 
     std::vector<int16_t> outputInt16(static_cast<size_t>(numSamples) * 2);
     auto enqueueOutput = [&](const float *samples, int frames) {
@@ -393,3 +413,42 @@ Java_com_realtime_pitchshifter_AudioCaptureService_stopNativeAudioEngine(
 }
 
 } // extern "C"
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_realtime_pitchshifter_RoutingService_startEngine(JNIEnv *env, jobject obj, jint rate, jint channels) {
+    return Java_com_realtime_pitchshifter_AudioCaptureService_startNativeAudioEngine(env, obj, rate, channels);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_pitchEngine(JNIEnv *env, jobject obj, jfloat pitch) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_setNativePitch(env, obj, pitch);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_gainEngine(JNIEnv *env, jobject obj, jfloat gain) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_setNativeGain(env, obj, gain);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_profileEngine(JNIEnv *env, jobject obj, jint profile) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_setNativeProfile(env, obj, profile);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_reverbEngine(JNIEnv *env, jobject obj, jboolean enabled,
+                                                            jfloat mix, jfloat lowCut, jfloat highCut) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverb(env, obj, enabled, mix, lowCut, highCut);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_reverbAdvancedEngine(JNIEnv *env, jobject obj,
+                                                                    jfloat predelay, jfloat decay, jfloat width) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_setNativeReverbAdvanced(env, obj, predelay, decay, width);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_processEngine(JNIEnv *env, jobject obj, jshortArray buffer, jint size) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_processAudioBuffer(env, obj, buffer, size);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_realtime_pitchshifter_RoutingService_isEngineRunning(JNIEnv *env, jobject obj) {
+    return Java_com_realtime_pitchshifter_AudioCaptureService_isNativeEngineRunning(env, obj);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_realtime_pitchshifter_RoutingService_stopEngine(JNIEnv *env, jobject obj) {
+    Java_com_realtime_pitchshifter_AudioCaptureService_stopNativeAudioEngine(env, obj);
+}

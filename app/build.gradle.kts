@@ -28,6 +28,7 @@ android {
 
     buildFeatures {
         prefab = true
+        aidl = true
     }
 
     externalNativeBuild {
@@ -62,4 +63,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("androidx.media:media:1.7.0")
     implementation("com.google.oboe:oboe:1.8.1")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

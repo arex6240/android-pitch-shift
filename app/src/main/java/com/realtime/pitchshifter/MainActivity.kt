@@ -2,6 +2,12 @@ package com.realtime.pitchshifter
 
 import android.Manifest
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import rikka.shizuku.Shizuku
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -25,6 +31,114 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
+
+    private var routing: IRoutingService? = null
+    private var routingRequested = false
+    private var routingBound = false
+    private var captureInProgress = false
+    private val routingHandler = Handler(Looper.getMainLooper())
+    private val routingMonitor = object : Runnable {
+        override fun run() {
+            if (routingRequested && routing != null) {
+                try {
+                    if (routing?.isRouting() != true) {
+                        stopRouting("Routing stopped")
+                        return
+                    }
+                } catch (_: Exception) {
+                    stopRouting("Routing disconnected")
+                    return
+                }
+            }
+            routingHandler.postDelayed(this, 2000)
+        }
+    }
+    private val routingArgs by lazy {
+        Shizuku.UserServiceArgs(ComponentName(this, RoutingService::class.java))
+            .processNameSuffix("audio_routing").daemon(false).version(1)
+    }
+    private val routingConnection: ServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (!routingRequested) {
+                try { Shizuku.unbindUserService(routingArgs, this, true) } catch (_: Exception) { }
+                routingBound = false
+                return
+            }
+            routing = IRoutingService.Stub.asInterface(binder)
+            try {
+                val service = requireNotNull(routing) { "Shizuku service unavailable" }
+                val error = service.startRouting(android.os.Process.myUid(), currentPitch, currentGain, currentProfile)
+                if (error.isNotEmpty()) {
+                    stopRouting("Routing failed: $error")
+                    return
+                }
+                service.setReverb(reverbEnabled, reverbMix, lowCutHz(), highCutHz())
+                applyRoutingAdvancedReverb(service)
+                RoutingSession.service = service
+                findViewById<TextView>(R.id.tvRoutingStatus).text = "Routing active"
+                refreshRoutingControls()
+            } catch (error: Exception) {
+                stopRouting("Routing failed: ${error.message}")
+            }
+        }
+        override fun onServiceDisconnected(name: ComponentName?) {
+            val wasRequested = routingRequested
+            routingRequested = false
+            routingBound = false
+            routing = null
+            RoutingSession.service = null
+            findViewById<TextView>(R.id.tvRoutingStatus).text = if (wasRequested) "Routing disconnected" else "Stopped"
+            refreshRoutingControls()
+        }
+    }
+    private val routingPermission = Shizuku.OnRequestPermissionResultListener { requestCode, result ->
+        if (requestCode == 42 && routingRequested) {
+            if (result == PackageManager.PERMISSION_GRANTED) bindRouting()
+            else stopRouting("Shizuku permission denied")
+        }
+    }
+    private fun bindRouting() {
+        if (routingBound) return
+        findViewById<TextView>(R.id.tvRoutingStatus).text = "Starting routing"
+        try {
+            routingBound = true
+            Shizuku.bindUserService(routingArgs, routingConnection)
+        } catch (error: Exception) {
+            routingBound = false
+            stopRouting("Shizuku unavailable: ${error.message}")
+        }
+    }
+    private fun stopRouting(message: String = "Stopped") {
+        routingRequested = false
+        RoutingSession.service = null
+        var error: Exception? = null
+        try { routing?.stopRouting() } catch (exception: Exception) { error = exception }
+        routing = null
+        if (routingBound) {
+            try { Shizuku.unbindUserService(routingArgs, routingConnection, true) }
+            catch (exception: Exception) { error = exception }
+        }
+        routingBound = false
+        findViewById<TextView>(R.id.tvRoutingStatus).text = if (error == null) message else "Unable to stop routing: ${error.message}"
+        refreshRoutingControls()
+    }
+    private fun refreshRoutingControls() {
+        findViewById<Button>(R.id.btnRoutingStart).isEnabled = !routingRequested && !captureInProgress
+        findViewById<Button>(R.id.btnRoutingStop).isEnabled = routingRequested
+        btnStart.isEnabled = !captureInProgress && !routingRequested
+        btnStart.visibility = if (captureInProgress) View.GONE else View.VISIBLE
+        btnStop.visibility = if (captureInProgress) View.VISIBLE else View.GONE
+        btnStart.alpha = if (btnStart.isEnabled) 1f else 0.5f
+        if (routingRequested && routing != null) {
+            tvStatus.text = "Status: Processing audio"
+            tvStatus.setTextColor(Color.parseColor("#66BB6A"))
+            tvEngineInfo.text = "Shizuku routing active"
+        } else if (!captureInProgress) {
+            tvStatus.text = "Status: Stopped"
+            tvStatus.setTextColor(Color.parseColor("#9E9E9E"))
+            tvEngineInfo.text = "Engine: Offline"
+        }
+    }
 
     private lateinit var mediaProjectionManager: MediaProjectionManager
     private lateinit var btnStart: Button
@@ -96,7 +210,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         prefs = getSharedPreferences(AudioCaptureService.PREFS_NAME, MODE_PRIVATE)
         currentPitch = prefs.getFloat(AudioCaptureService.KEY_PITCH, 0.0f)
         currentGain = prefs.getFloat(AudioCaptureService.KEY_GAIN, 1.5f)
-        currentProfile = if (prefs.getInt(AudioCaptureService.KEY_PROFILE, 0) == 0) 0 else 1
+        currentProfile = prefs.getInt(AudioCaptureService.KEY_PROFILE, 0).coerceIn(0, 2)
         reverbEnabled = prefs.getBoolean(AudioCaptureService.KEY_REVERB_ENABLED, false)
         reverbMix = prefs.getFloat(AudioCaptureService.KEY_REVERB_MIX, 0.3f).coerceIn(0f, 1f)
         lowCutProgress = prefs.getInt("reverb_low_progress", 0).coerceIn(0, 100)
@@ -108,6 +222,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         initViews()
         setupListeners()
         loadSavedState()
+        refreshRoutingControls()
     }
 
     private fun initViews() {
@@ -133,6 +248,36 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     }
 
     private fun setupListeners() {
+        val experimental = findViewById<View>(R.id.experimentalRouting)
+        val experimentalButton = findViewById<Button>(R.id.btnExperimental)
+        experimentalButton.setOnClickListener {
+            val show = experimental.visibility != View.VISIBLE
+            experimental.visibility = if (show) View.VISIBLE else View.GONE
+            experimentalButton.text = if (show) "Experimental settings ▴" else "Experimental settings ▾"
+        }
+        findViewById<Button>(R.id.btnShizukuGuide).setOnClickListener {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/")))
+        }
+        Shizuku.addRequestPermissionResultListener(routingPermission)
+        findViewById<Button>(R.id.btnRoutingStart).setOnClickListener {
+            try {
+                if (Build.VERSION.SDK_INT < 33) {
+                    findViewById<TextView>(R.id.tvRoutingStatus).text = "Routing requires Android 13 or newer"
+                } else if (captureInProgress) {
+                    findViewById<TextView>(R.id.tvRoutingStatus).text = "Stop capture before starting routing"
+                } else if (!Shizuku.pingBinder()) {
+                    findViewById<TextView>(R.id.tvRoutingStatus).text = "Start Shizuku first"
+                } else {
+                    routingRequested = true
+                    refreshRoutingControls()
+                    if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) bindRouting()
+                    else Shizuku.requestPermission(42)
+                }
+            } catch (error: Exception) {
+                stopRouting("Shizuku unavailable: ${error.message}")
+            }
+        }
+        findViewById<Button>(R.id.btnRoutingStop).setOnClickListener { stopRouting() }
         findViewById<Button>(R.id.btnHelp).setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle(R.string.tips_title)
@@ -153,6 +298,21 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        findViewById<Button>(R.id.btnResetPitch).setOnClickListener { setPitchProgress(0) }
+        findViewById<Button>(R.id.btnResetReverb).setOnClickListener {
+            sbReverb.progress = 30
+            sbLowCut.progress = 0
+            sbHighCut.progress = 100
+            findViewById<SwitchCompat>(R.id.switchAdvDelay).isChecked = false
+            findViewById<SwitchCompat>(R.id.switchAdvDecay).isChecked = false
+            findViewById<SwitchCompat>(R.id.switchAdvWidth).isChecked = false
+            reverbMix = 0.3f
+            lowCutProgress = 0
+            highCutProgress = 100
+            switchReverb.isChecked = false
+            updateReverbControls()
+            saveReverb()
+        }
         // Quick pitch presets
         findViewById<Button>(R.id.btnP_minus1).setOnClickListener { setPitchProgress(-1) }
         findViewById<Button>(R.id.btnP_0).setOnClickListener { setPitchProgress(0) }
@@ -201,8 +361,9 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
 
         // Profile Radio Buttons
         rgProfile.setOnCheckedChangeListener { _, checkedId ->
-            val profile = if (checkedId == R.id.rbMusic) 1 else 0
+            val profile = when (checkedId) { R.id.rbMusic -> 1; R.id.rbOff -> 2; else -> 0 }
             currentProfile = profile
+            updateEffectAvailability()
             applyProfile(profile)
         }
 
@@ -245,8 +406,9 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         sbGain.progress = ((currentGain - 0.5f) / 0.1f).toInt().coerceIn(0, 25)
         updateGainLabel(currentGain)
 
-        val profileButton = if (currentProfile == 1) R.id.rbMusic else R.id.rbGaming
+        val profileButton = when (currentProfile) { 1 -> R.id.rbMusic; 2 -> R.id.rbOff; else -> R.id.rbGaming }
         findViewById<RadioButton>(profileButton).isChecked = true
+        updateEffectAvailability()
 
         switchOverlay.isChecked = FloatingControlService.isRunning
     }
@@ -254,14 +416,23 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     override fun onResume() {
         super.onResume()
         AudioCaptureService.metricsListener = this
-        val isRunning = AudioCaptureService.currentInstance != null
+        val isRunning = AudioCaptureService.currentInstance?.isCaptureActive() == true
         updateUiState(isRunning)
         switchOverlay.isChecked = FloatingControlService.isRunning
+        routingHandler.post(routingMonitor)
     }
 
     override fun onPause() {
         super.onPause()
         AudioCaptureService.metricsListener = null
+        routingHandler.removeCallbacks(routingMonitor)
+    }
+
+    override fun onDestroy() {
+        routingHandler.removeCallbacks(routingMonitor)
+        Shizuku.removeRequestPermissionResultListener(routingPermission)
+        if (routingRequested || routingBound) stopRouting()
+        super.onDestroy()
     }
 
     private fun setPitchProgress(semitones: Int) {
@@ -282,9 +453,15 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             else -> ""
         }
         tvPitchValue.text = String.format("Pitch Shift: %s%.1f semitones%s", sign, semitones, noteDescription)
+        updateEffectsSummary()
     }
 
     private fun applyPitch(semitones: Float) {
+        try { routing?.setPitch(semitones) } catch (_: Exception) { }
+        if (routingRequested && AudioCaptureService.currentInstance == null) {
+            prefs.edit().putFloat(AudioCaptureService.KEY_PITCH, semitones).apply()
+            return
+        }
         AudioCaptureService.currentInstance?.setPitch(semitones) ?: run {
             val intent = Intent(this, AudioCaptureService::class.java).apply {
                 action = AudioCaptureService.ACTION_UPDATE_PITCH
@@ -358,9 +535,24 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             if (prefs.getBoolean("adv_${name}_on", false)) prefs.getInt("adv_$name", default) / divisor else -1f
         AudioCaptureService.currentInstance?.setReverbAdvanced(
             value("delay", 30, 1f), value("decay", 18, 10f), value("width", 100, 100f))
+        routing?.let { applyRoutingAdvancedReverb(it) }
+    }
+
+    private fun applyRoutingAdvancedReverb(service: IRoutingService) {
+        fun value(name: String, default: Int, divisor: Float): Float =
+            if (prefs.getBoolean("adv_${name}_on", false)) prefs.getInt("adv_$name", default) / divisor else -1f
+        try { service.setReverbAdvanced(value("delay", 30, 1f), value("decay", 18, 10f), value("width", 100, 100f)) }
+        catch (_: Exception) { }
+    }
+
+    private fun updateEffectsSummary() {
+        val mode = when (currentProfile) { 1 -> "Music"; 2 -> "Off"; else -> "Gaming" }
+        val pitch = if (currentPitch > 0) "+${currentPitch.toInt()}" else "${currentPitch.toInt()}"
+        findViewById<TextView>(R.id.tvEffectsSummary).text = "$mode · $pitch semitones · Reverb ${if (reverbEnabled && currentProfile != 2) "on" else "off"}"
     }
 
     private fun updateReverbControls() {
+        updateEffectsSummary()
         tvReverbMix.text = "Reverb mix: ${(reverbMix * 100).toInt()}%"
         for ((toggleId, sliderId) in listOf(
             R.id.switchAdvDelay to R.id.sbAdvDelay,
@@ -368,18 +560,19 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             R.id.switchAdvWidth to R.id.sbAdvWidth)) {
             val toggle = findViewById<SwitchCompat>(toggleId)
             val slider = findViewById<SeekBar>(sliderId)
-            toggle.isEnabled = reverbEnabled
-            slider.isEnabled = reverbEnabled && toggle.isChecked
+            toggle.isEnabled = reverbEnabled && currentProfile != 2
+            slider.isEnabled = reverbEnabled && currentProfile != 2 && toggle.isChecked
             slider.alpha = if (slider.isEnabled) 1f else 0.5f
         }
         tvLowCut.text = "Low cut: ${formatCut(lowCutHz())}"
         tvHighCut.text = "High cut: ${formatCut(highCutHz())}"
-        sbLowCut.isEnabled = reverbEnabled
-        sbHighCut.isEnabled = reverbEnabled
-        sbLowCut.alpha = if (reverbEnabled) 1f else 0.5f
-        sbHighCut.alpha = if (reverbEnabled) 1f else 0.5f
-        sbReverb.isEnabled = reverbEnabled
-        sbReverb.alpha = if (reverbEnabled) 1f else 0.5f
+        val effectsEnabled = reverbEnabled && currentProfile != 2
+        sbLowCut.isEnabled = effectsEnabled
+        sbHighCut.isEnabled = effectsEnabled
+        sbLowCut.alpha = if (effectsEnabled) 1f else 0.5f
+        sbHighCut.alpha = if (effectsEnabled) 1f else 0.5f
+        sbReverb.isEnabled = effectsEnabled
+        sbReverb.alpha = if (effectsEnabled) 1f else 0.5f
     }
 
     private fun saveReverb() {
@@ -390,14 +583,32 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
             .putInt("reverb_low_progress", lowCutProgress)
             .putInt("reverb_high_progress", highCutProgress).apply()
         AudioCaptureService.currentInstance?.setReverb(reverbEnabled, reverbMix, lowCutHz(), highCutHz())
+        try { routing?.setReverb(reverbEnabled, reverbMix, lowCutHz(), highCutHz()) } catch (_: Exception) { }
+    }
+
+    private fun updateEffectAvailability() {
+        val enabled = currentProfile != 2
+        for (id in intArrayOf(R.id.sbPitch, R.id.btnP_minus1, R.id.btnP_0, R.id.btnP_plus1,
+                R.id.switchReverb, R.id.sbGain, R.id.btnResetPitch, R.id.btnResetReverb)) {
+            val control = findViewById<View>(id)
+            control.isEnabled = enabled
+            control.alpha = if (enabled) 1f else 0.45f
+        }
+        updateReverbControls()
     }
 
     private fun updateGainLabel(gain: Float) {
         val limiter = if (kotlin.math.abs(gain - 1.0f) < 0.0001f) "Limiter bypassed" else "Soft limiter active"
-        tvGainValue.text = String.format("Volume Boost: %.1fx (%s)", gain, limiter)
+        tvGainValue.text = String.format("Output gain: %.1fx", gain)
+        findViewById<TextView>(R.id.tvLimiterStatus).text = limiter
     }
 
     private fun applyGain(gain: Float) {
+        try { routing?.setGain(gain) } catch (_: Exception) { }
+        if (routingRequested && AudioCaptureService.currentInstance == null) {
+            prefs.edit().putFloat(AudioCaptureService.KEY_GAIN, gain).apply()
+            return
+        }
         AudioCaptureService.currentInstance?.setGain(gain) ?: run {
             val intent = Intent(this, AudioCaptureService::class.java).apply {
                 action = AudioCaptureService.ACTION_UPDATE_GAIN
@@ -408,6 +619,11 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     }
 
     private fun applyProfile(profile: Int) {
+        try { routing?.setProfile(profile) } catch (_: Exception) { }
+        if (routingRequested && AudioCaptureService.currentInstance == null) {
+            prefs.edit().putInt(AudioCaptureService.KEY_PROFILE, profile).apply()
+            return
+        }
         AudioCaptureService.currentInstance?.setProfile(profile) ?: run {
             val intent = Intent(this, AudioCaptureService::class.java).apply {
                 action = AudioCaptureService.ACTION_UPDATE_PROFILE
@@ -459,12 +675,14 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
     }
 
     private fun updateUiState(isCapturing: Boolean) {
-        btnStart.isEnabled = !isCapturing
+        captureInProgress = isCapturing
+        btnStart.isEnabled = !isCapturing && !routingRequested
         btnStop.isEnabled = isCapturing
-        btnStart.alpha = if (isCapturing) 0.5f else 1.0f
+        btnStart.alpha = if (btnStart.isEnabled) 1.0f else 0.5f
         btnStop.alpha = if (isCapturing) 1.0f else 0.5f
+        refreshRoutingControls()
 
-        if (!isCapturing) {
+        if (!isCapturing && !(routingRequested && routing != null)) {
             tvStatus.text = "Status: Stopped"
             tvStatus.setTextColor(Color.parseColor("#9E9E9E"))
             tvEngineInfo.text = "Engine: Offline"
@@ -478,10 +696,7 @@ class MainActivity : AppCompatActivity(), AudioCaptureService.MetricsListener {
         signalPercent: Int,
         errorMessage: String?
     ) {
-        btnStart.isEnabled = !isCapturing
-        btnStop.isEnabled = isCapturing
-        btnStart.alpha = if (isCapturing) 0.5f else 1.0f
-        btnStop.alpha = if (isCapturing) 1.0f else 0.5f
+        updateUiState(isCapturing)
 
         if (errorMessage != null) {
             tvStatus.text = "Status: Error - $errorMessage"

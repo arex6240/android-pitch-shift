@@ -51,7 +51,7 @@
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
-                android:text="Start Capture"
+                android:text="Start screen capture"
                 android:textStyle="bold"
                 android:background="#1976D2"
                 android:textColor="#FFFFFF"
@@ -62,11 +62,114 @@
                 android:layout_width="0dp"
                 android:layout_height="48dp"
                 android:layout_weight="1"
-                android:text="Stop Capture"
+                android:text="Stop capture"
                 android:background="#37474F"
                 android:textColor="#B0BEC5"
                 android:enabled="false"
-                android:layout_marginStart="6dp" />
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Live Engine Status & VU Signal Meter -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="14dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Status: Stopped"
+                android:textColor="#9E9E9E"
+                android:textStyle="bold"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvEngineInfo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Engine: Offline"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+
+            <TextView
+                android:id="@+id/tvEffectsSummary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="#90CAF9"
+                android:text="Gaming · 0 semitones · Reverb off" />
+            <!-- VU Signal Meter -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Incoming Audio Signal Level:"
+                android:textColor="#B0BEC5"
+                android:textSize="12sp"
+                android:layout_marginTop="10dp" />
+
+            <ProgressBar
+                android:id="@+id/pbAudioLevel"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="14dp"
+                android:max="100"
+                android:progress="0"
+                android:layout_marginTop="4dp" />
+
+        </LinearLayout>
+
+        <!-- Latency Profile Selection -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@drawable/bg_card"
+            android:padding="14dp"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Processing mode"
+                android:textColor="#B0BEC5"
+                android:textStyle="bold"
+                android:textSize="16sp" />
+
+            <RadioGroup
+                android:id="@+id/rgProfile"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginTop="6dp">
+
+                <RadioButton
+                    android:id="@+id/rbGaming"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Gaming — lower delay"
+                    android:textColor="#E0E0E0"
+                    android:checked="true" />
+
+                <RadioButton
+                    android:id="@+id/rbMusic"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Music — higher-quality processing"
+                    android:textColor="#E0E0E0" />
+
+                <RadioButton
+                    android:id="@+id/rbOff"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Off — direct audio"
+                    android:textColor="#E0E0E0" />
+
+            </RadioGroup>
         </LinearLayout>
 
         <!-- Floating Controls Toggle Card -->
@@ -75,7 +178,7 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:background="#1E1E1E"
+            android:background="@drawable/bg_card"
             android:padding="12dp"
             android:layout_marginBottom="12dp">
 
@@ -107,59 +210,12 @@
                 android:layout_height="wrap_content" />
         </LinearLayout>
 
-        <!-- Live Engine Status & VU Signal Meter -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:background="#1E1E1E"
-            android:padding="14dp"
-            android:layout_marginBottom="12dp">
-
-            <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Status: Stopped"
-                android:textColor="#9E9E9E"
-                android:textStyle="bold"
-                android:textSize="14sp" />
-
-            <TextView
-                android:id="@+id/tvEngineInfo"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Engine: Offline"
-                android:textColor="#757575"
-                android:textSize="12sp"
-                android:layout_marginTop="2dp" />
-
-            <!-- VU Signal Meter -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Incoming Audio Signal Level:"
-                android:textColor="#B0BEC5"
-                android:textSize="12sp"
-                android:layout_marginTop="10dp" />
-
-            <ProgressBar
-                android:id="@+id/pbAudioLevel"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="match_parent"
-                android:layout_height="14dp"
-                android:max="100"
-                android:progress="0"
-                android:layout_marginTop="4dp" />
-
-        </LinearLayout>
-
         <!-- Pitch Shift Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#1E1E1E"
+            android:background="@drawable/bg_card"
             android:padding="14dp"
             android:layout_marginBottom="12dp">
 
@@ -170,8 +226,13 @@
                 android:text="Pitch Shift: 0.0 semitones (Original)"
                 android:textColor="#64B5F6"
                 android:textStyle="bold"
-                android:textSize="14sp" />
+                android:textSize="20sp" />
 
+            <Button
+                android:id="@+id/btnResetPitch"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="Reset pitch" />
             <SeekBar
                 android:id="@+id/sbPitch"
                 android:layout_width="match_parent"
@@ -199,11 +260,11 @@
                 <Button
                     android:id="@+id/btnP_minus1"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:text="-1"
-                    android:textSize="11sp"
-                    android:background="#2C2C2C"
+                    android:textSize="14sp"
+                    android:background="@drawable/bg_preset"
                     android:textColor="#FFFFFF"
                     android:padding="0dp"
                     android:layout_marginEnd="3dp" />
@@ -211,11 +272,11 @@
                 <Button
                     android:id="@+id/btnP_0"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:text="0"
-                    android:textSize="11sp"
-                    android:background="#2C2C2C"
+                    android:textSize="14sp"
+                    android:background="@drawable/bg_preset"
                     android:textColor="#FFFFFF"
                     android:padding="0dp"
                     android:layout_marginEnd="3dp" />
@@ -223,11 +284,11 @@
                 <Button
                     android:id="@+id/btnP_plus1"
                     android:layout_width="0dp"
-                    android:layout_height="36dp"
+                    android:layout_height="48dp"
                     android:layout_weight="1"
                     android:text="+1"
-                    android:textSize="11sp"
-                    android:background="#2C2C2C"
+                    android:textSize="14sp"
+                    android:background="@drawable/bg_preset"
                     android:textColor="#FFFFFF"
                     android:padding="0dp"
                     android:layout_marginEnd="3dp" />
@@ -241,7 +302,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#1E1E1E"
+            android:background="@drawable/bg_card"
             android:padding="14dp"
             android:layout_marginBottom="12dp">
 
@@ -253,6 +314,11 @@
                 android:textColor="#FFFFFF"
                 android:textStyle="bold" />
 
+            <Button
+                android:id="@+id/btnResetReverb"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="Reset reverb" />
             <TextView
                 android:id="@+id/tvReverbMix"
                 android:layout_width="wrap_content"
@@ -269,6 +335,18 @@
                 android:progress="30"
                 android:contentDescription="Reverb mix" />
 
+            <Button
+                android:id="@+id/btnReverbMore"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="More reverb settings ▾" />
+            <LinearLayout
+                android:id="@+id/reverbAdvanced"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Tone" android:textColor="#90CAF9" android:textStyle="bold" />
             <TextView
                 android:id="@+id/tvLowCut"
                 android:layout_width="wrap_content"
@@ -298,18 +376,7 @@
                 android:max="100"
                 android:progress="100"
                 android:contentDescription="Reverb high cut" />
-
-            <Button
-                android:id="@+id/btnReverbMore"
-                android:layout_width="match_parent"
-                android:layout_height="48dp"
-                android:text="More reverb settings ▾" />
-            <LinearLayout
-                android:id="@+id/reverbAdvanced"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Space" android:textColor="#90CAF9" android:textStyle="bold" />
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/switchAdvDelay"
                     android:layout_width="match_parent"
@@ -360,7 +427,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#1E1E1E"
+            android:background="@drawable/bg_card"
             android:padding="14dp"
             android:layout_marginBottom="12dp">
 
@@ -368,7 +435,7 @@
                 android:id="@+id/tvGainValue"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Volume Boost: 1.5x (Soft Limiter Active)"
+                android:text="Output gain: 1.5x"
                 android:textColor="#81C784"
                 android:textStyle="bold"
                 android:textSize="14sp" />
@@ -376,7 +443,8 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Soft limiter is bypassed at 1.0x gain."
+                android:id="@+id/tvLimiterStatus"
+                android:text="Soft limiter active"
                 android:textColor="#757575"
                 android:textSize="11sp"
                 android:layout_marginTop="2dp" />
@@ -390,46 +458,54 @@
                 android:layout_marginTop="8dp" />
         </LinearLayout>
 
-        <!-- Latency Profile Selection -->
+        <!-- Optional experimental routing -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#1E1E1E"
-            android:padding="14dp"
-            android:layout_marginBottom="16dp">
-
-            <TextView
-                android:layout_width="wrap_content"
+            android:background="@drawable/bg_card"
+            android:padding="12dp">
+            <Button
+                android:id="@+id/btnExperimental"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Processing Profile Mode:"
+                android:text="Experimental settings ▾" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="For phones without per-app volume controls"
                 android:textColor="#B0BEC5"
-                android:textStyle="bold"
-                android:textSize="13sp" />
-
-            <RadioGroup
-                android:id="@+id/rgProfile"
+                android:textSize="12sp" />
+            <LinearLayout
+                android:id="@+id/experimentalRouting"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:layout_marginTop="6dp">
-
-                <RadioButton
-                    android:id="@+id/rbGaming"
+                android:visibility="gone">
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Gaming (low latency)"
-                    android:textColor="#E0E0E0"
-                    android:checked="true" />
-
-                <RadioButton
-                    android:id="@+id/rbMusic"
+                    android:text="No per-app volume mixer? Try Shizuku audio routing. This is experimental and may not work on every phone. Requires Android 13 or newer."
+                    android:textColor="#B0BEC5" />
+                <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Music (high quality)"
+                    android:layout_marginTop="10dp"
+                    android:text="1. Install Shizuku if needed. Open the setup guide below.\n2. Open Shizuku and start it using wireless debugging (or root). Follow its pairing instructions.\n3. Return here, tap Start routing, and allow Shizuku access.\n4. Tap Stop routing when finished. After a phone restart, start Shizuku again."
                     android:textColor="#E0E0E0" />
-
-            </RadioGroup>
+                <Button
+                    android:id="@+id/btnShizukuGuide"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Get Shizuku / setup guide" />
+                <TextView android:id="@+id/tvRoutingStatus"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="Stopped" android:textColor="#FFFFFF" />
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                    <Button android:id="@+id/btnRoutingStart" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Start routing" />
+                    <Button android:id="@+id/btnRoutingStop" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Stop routing" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
 
     </LinearLayout>
